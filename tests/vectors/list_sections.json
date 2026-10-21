@@ -1,0 +1,275 @@
+{
+  "description": "list_sections(tasks, today) -> (now ids, undated ids, upcoming ids), the three parts of the task list on screen.",
+  "cases": [
+    {
+      "description": "today and overdue, no date, upcoming; a repeat is dated by the next day it comes up; same date: deadline before aim, then deadline time, then tag, then list order",
+      "today": "2026-10-21",
+      "tasks": [
+        {
+          "id": "mail",
+          "name": "Mail",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "trip",
+          "name": "Trip",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": "2026-10-30",
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "aimlow",
+          "name": "Aim today low",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": "2026-10-21",
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "low",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "rent",
+          "name": "Pay rent",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": "2026-10-20",
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "read",
+          "name": "Read",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "high",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "meet",
+          "name": "Meeting",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": "2026-10-21",
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": "14:00",
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "aimhigh",
+          "name": "Aim today high",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": "2026-10-21",
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "high",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "daily",
+          "name": "Stretch",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": {
+            "kind": "daily"
+          },
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "rested",
+          "name": "Rested",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": {
+            "kind": "daily"
+          },
+          "last_done": "2026-10-21",
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "late",
+          "name": "Late deadline",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": "2026-10-21",
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": "17:00",
+          "priority": "low",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "both",
+          "name": "Aim soon, due later",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": "2026-11-05",
+          "target": "2026-10-19",
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "now": [
+          "both",
+          "rent",
+          "meet",
+          "late",
+          "daily",
+          "aimhigh",
+          "aimlow"
+        ],
+        "undated": [
+          "read",
+          "mail"
+        ],
+        "upcoming": [
+          "rested",
+          "trip"
+        ]
+      }
+    },
+    {
+      "description": "nothing dated: all in no date, High then Med then Low, list order inside a tag",
+      "today": "2026-10-21",
+      "tasks": [
+        {
+          "id": "a",
+          "name": "A",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "low",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "b",
+          "name": "B",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "c",
+          "name": "C",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "high",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "d",
+          "name": "D",
+          "estimate_min": 10,
+          "details": "",
+          "spent_s": 0.0,
+          "deadline": null,
+          "target": null,
+          "folder": null,
+          "repeat": null,
+          "last_done": null,
+          "deadline_time": null,
+          "priority": "med",
+          "updated_at": "1970-01-01T00:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "now": [],
+        "undated": [
+          "c",
+          "b",
+          "d",
+          "a"
+        ],
+        "upcoming": []
+      }
+    }
+  ]
+}

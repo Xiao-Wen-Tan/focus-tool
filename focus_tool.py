@@ -11,7 +11,7 @@ focus-tool\\data inside Box, so every computer that runs the app from Box shares
 them. Each computer re-reads that folder every few seconds to pick up the other
 computer's changes, and writes it only when you change something, so an idle
 computer never writes an old list over a newer one. The window position stays on
-each computer, in %APPDATA%\\FocusTool\\local.json. state.json is version 4: every
+each computer, in %APPDATA%\\FocusTool\\local.json. state.json is version 6: every
 task has an id, and each change carries a time stamp so two copies can be merged.
 
 plan.tasks holds the tasks still to do, in the order you chose. Tasks with
@@ -47,9 +47,9 @@ from PySide6.QtCore import (QAbstractNativeEventFilter, QDate, QEasingCurve, QEv
                             QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Property, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QIcon, QPainter, QPen, QTextCharFormat
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCalendarWidget, QComboBox,
-                               QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
-                               QStyledItemDelegate, QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QCheckBox, QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+                               QSpinBox, QStyledItemDelegate, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import focus_core as fc
 import gh_store
@@ -66,14 +66,13 @@ SYNC_CHECK_MS = 2000      # how often to look for changes the other computer sav
 CELEBRATE_MS = 3000
 TIME_PRESETS = (5, 10, 15, 25, 30, 45, 60, 90)
 MINI_SIZE = 64            # the shrunk widget is a circle this many pixels wide
-DETAILS_DEFAULT_H = 140   # starting height of the details box in the task panel
-DETAILS_MIN_H = 60
+DETAILS_MIN_H = 60        # the folder notes box is never shorter than this
 NEWER_FILE_MESSAGE = ("Your list was saved by a newer Focus Tool. Please update this app. "
                       "Changes made here are not saved until you do.")
 SYNC_POLL_S = 15.0        # how often GitHub mode looks for changes
 SYNC_DEBOUNCE_S = 2.0     # GitHub mode pushes this long after a local change
 AMBER = "#B7791F"
-DUE_RED = "#B5523B"  # a task with a hard deadline
+DUE_RED = "#B5523B"  # the border of a time box that cannot be read
 NOTES_SAVE_MS = 800  # folder notes are saved this long after the last key press
 REPEAT_CHOICES = ("Never", "Every day", "Weekdays", "Chosen days", "Every N days")
 REPEAT_KINDS = (None, "daily", "weekdays", "days", "every")
@@ -174,7 +173,7 @@ def merge_old_local_data(local: Path, shared: Path) -> dict | None:
         # merge_states builds a plain State; keep the shared file's tombstones, folders and planner block.
         merged.deleted, merged.order_updated_at, merged.planner = have.deleted, have.order_updated_at, have.planner
         merged.folders, merged.folders_updated_at = have.folders, have.folders_updated_at
-        merged.folder_notes, merged.progress = have.folder_notes, have.progress
+        merged.folder_notes, merged.progress, merged.at_hand = have.folder_notes, have.progress, have.at_hand
     else:
         merged = old
     merged.geometry = None
@@ -465,7 +464,8 @@ def panel_stylesheet(c: dict) -> str:
     QFrame#card QWidget#grip:hover {{ background: {c['button_hover']}; }}
     QListWidget::item {{ padding: 6px 8px; border-radius: 8px; }}
     QListWidget::item:selected {{ background: {c['disk_track']}; color: {c['text']}; }}
-    QListWidget#tasks[reorder="true"]::item {{ padding: 6px 62px 6px 30px; }}
+    QListWidget#tasks::item {{ padding: 6px 8px 6px 46px; }}
+    QListWidget#tasks[reorder="true"]::item {{ padding: 6px 62px 6px 46px; }}
     QPushButton {{ background: {c['button']}; color: {c['button_text']}; border: none; border-radius: 10px;
         padding: 6px 12px; }}
     QPushButton:hover {{ background: {c['button_hover']}; }}
@@ -481,6 +481,10 @@ def panel_stylesheet(c: dict) -> str:
     QPushButton#date:hover, QFrame#card QPushButton#date:hover {{ border-color: {c['disk_remaining']}; }}
     QPushButton#date:disabled, QFrame#card QPushButton#date:disabled {{ color: {c['text_dim']}; }}
     QPushButton#quiet:hover {{ background: {c['button']}; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; border: 2px solid {c['text_dim']}; border-radius: 5px;
+        background: white; }}
+    QCheckBox::indicator:hover {{ border-color: {c['disk_remaining']}; }}
+    QCheckBox::indicator:checked {{ background: {c['disk_remaining']}; border-color: {c['disk_remaining']}; }}
     """
 
 
@@ -547,9 +551,9 @@ class DragHandle(QWidget):
     """A thin bar under a box. Drag it up or down to make the box shorter or taller."""
     moved = Signal(int)  # new height of the target
 
-    def __init__(self, target: QWidget):
+    def __init__(self, target: QWidget, min_h: int = DETAILS_MIN_H):
         super().__init__()
-        self.target = target
+        self.target, self.min_h = target, min_h
         self.setObjectName("grip")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFixedHeight(6)
@@ -564,7 +568,7 @@ class DragHandle(QWidget):
     def mouseMoveEvent(self, e):
         if self._start is not None:
             y0, h0 = self._start
-            h = max(DETAILS_MIN_H, h0 + int(e.globalPosition().y()) - y0)
+            h = max(self.min_h, h0 + int(e.globalPosition().y()) - y0)
             self.target.setFixedHeight(h)
             self.moved.emit(h)
 
@@ -876,10 +880,17 @@ class GitHubDialog(QDialog):
 
 _KEEP = object()  # passed to TaskPanel.refresh to keep the current selection
 EDITOR_ROW = "\x00editor"    # item data of the list row that holds the open task's editor
-DIVIDER_ROW = "\x00divider"  # item data of the line between dated and other tasks (By date)
-SORT_CHOICES = ("My order", "By date")
+SECTION_ROW = "\x00section:"  # item data of a section heading, followed by the section's key
+# The list's three parts: key, heading, and whether it starts folded
+SECTIONS = (("now", "Today and overdue", False), ("undated", "No date", False), ("upcoming", "Upcoming", True))
+SECTION_ROLE = Qt.UserRole + 1   # a task row's section key
+PRIORITY_ROLE = Qt.UserRole + 2  # a task row's tag, for its colored dot
 PRIORITY_CHOICES = (("low", "Low"), ("med", "Med"), ("high", "High"))  # the editor's tag buttons, left to right
-PRIORITY_TAG = {"high": "High", "med": "Med", "low": "Low"}  # the tag at the start of a High or Low row
+PRIORITY_TAG = {"high": "High", "med": "Med", "low": "Low"}
+PRIORITY_DOT = {"high": "#D1453B", "med": "#E0A030", "low": "#A8A8A8"}  # the dot at the start of each task row
+DETAILS_EDITOR_H = 52  # the task editor's details box starts this tall (about two lines) and grows with its text
+DETAILS_EDITOR_MIN_H = 36
+DETAILS_EDITOR_MAX_H = 220
 TIME_TIP = ("The time it starts, for a meeting or event, such as 2pm or 14:00. The day plan books it at this "
             "time. Leave it empty if it only has a date.")
 
@@ -907,7 +918,8 @@ class DateButton(QPushButton):
     def set_value(self, d: date | None):
         """Show `d` without telling anyone (for loading a task into the editor)."""
         self._value = d
-        self.setText((f"📅 {d:%a} {d.month}/{d.day}/{d.year}" if d else self._empty) + "  ▾")
+        year = f"/{d.year}" if d and d.year != self._today().year else ""  # "Wed 10/21" this year, "Mon 1/4/2027" later
+        self.setText((f"{d:%a} {d.month}/{d.day}{year}" if d else self._empty) + "  ▾")
 
     def pick(self, d: date | None):
         """Choose `d`, as a click in the calendar does."""
@@ -957,37 +969,57 @@ class DateButton(QPushButton):
 
 
 class _TaskRowDelegate(QStyledItemDelegate):
-    """Draws the drag sign (≡) at the left of each task row and its ↑ ↓ buttons at the right, in My order."""
+    """Draws each task row's colored tag dot (red High, amber Med, grey Low). Rows in No date also get the drag
+    sign (≡) at the left and ↑ ↓ buttons at the right."""
 
     def __init__(self, lst: "TaskList", dim: QColor):
         super().__init__(lst)
         self.lst, self.dim = lst, dim
 
     def paint(self, painter, option, index):
+        data = index.data(Qt.UserRole)
+        if isinstance(data, str) and data.startswith(SECTION_ROW):  # a heading: bold, at the left edge
+            painter.save()
+            font = QFont(option.font)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(self.dim)
+            r = option.rect.adjusted(8, 0, -8, 0)
+            painter.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, index.data(Qt.DisplayRole) or "")
+            painter.restore()
+            return
         super().paint(painter, option, index)
-        if not self.lst.reorderable or not TaskList.is_task_data(index.data(Qt.UserRole)):
+        if not TaskList.is_task_data(data):
             return
         r = option.rect
         painter.save()
-        font = QFont(option.font)
-        font.setPointSizeF(font.pointSizeF() * 1.35)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(self.dim)
-        painter.drawText(QRect(r.left(), r.top(), TaskList.HANDLE_W, r.height()), Qt.AlignCenter, "≡")
-        for delta, glyph in ((-1, "↑"), (1, "↓")):
-            painter.drawText(self.lst.arrow_rect(r, delta), Qt.AlignCenter, glyph)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(PRIORITY_DOT.get(index.data(PRIORITY_ROLE), PRIORITY_DOT["med"])))
+        d = TaskList.DOT_D
+        painter.drawEllipse(QRect(r.left() + TaskList.HANDLE_W + 2, r.center().y() - d // 2, d, d))
+        if self.lst.movable_row(index.data(SECTION_ROLE)):
+            font = QFont(option.font)
+            font.setPointSizeF(font.pointSizeF() * 1.35)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(self.dim)
+            painter.drawText(QRect(r.left(), r.top(), TaskList.HANDLE_W, r.height()), Qt.AlignCenter, "≡")
+            for delta, glyph in ((-1, "↑"), (1, "↓")):
+                painter.drawText(self.lst.arrow_rect(r, delta), Qt.AlignCenter, glyph)
         painter.restore()
 
 
 class TaskList(QListWidget):
-    """The task list. Several tasks can be picked with Ctrl or Shift; choosing a row in code picks only it.
-    In My order each task row has a drag sign (≡) at the left and ↑ ↓ buttons at the right. A task opens when
-    the mouse button goes up, not when it goes down, so pressing and dragging a task moves it without
+    """The task list, in three parts with a heading each: Today and overdue, No date, Upcoming. Several tasks
+    can be picked with Ctrl or Shift; choosing a row in code picks only it. Each task row starts with a dot in
+    its tag's color. Rows in No date also have a drag sign (≡) at the left and ↑ ↓ buttons at the right. A task
+    opens when the mouse button goes up, not when it goes down, so pressing and dragging a task moves it without
     unfolding its editor."""
     settled = Signal()           # the mouse button went up after a press in the list, or a drag ended
     arrow = Signal(object, int)  # a row's ↑ (-1) or ↓ (+1) was clicked: task id, direction
-    HANDLE_W, ARROW_W = 26, 26
+    HANDLE_W, ARROW_W, DOT_D = 26, 26, 10
+    ROW_PAD_L = 46  # left padding of every row (the stylesheet's QListWidget#tasks::item): drag sign, then dot
 
     def __init__(self, dim: QColor):
         super().__init__()
@@ -1001,7 +1033,12 @@ class TaskList(QListWidget):
 
     @staticmethod
     def is_task_data(data) -> bool:
-        return data is not None and data not in (EDITOR_ROW, DIVIDER_ROW)
+        """True for a task row's id; False for the editor row, a section heading, or nothing."""
+        return isinstance(data, str) and not data.startswith("\x00")
+
+    def movable_row(self, section) -> bool:
+        """Rows in No date can be dragged and moved with ↑ ↓; dated rows follow their dates."""
+        return self.reorderable and section == "undated"
 
     def setCurrentRow(self, row: int, command=None):
         if command is None:
@@ -1009,7 +1046,7 @@ class TaskList(QListWidget):
         super().setCurrentRow(row, command)
 
     def set_reorderable(self, on: bool):
-        """My order: tasks can be dragged and show ≡ and ↑ ↓. By date: none of that."""
+        """On: tasks in No date can be dragged and show ≡ and ↑ ↓. Off: none of that."""
         self.setDragDropMode(QAbstractItemView.InternalMove if on else QAbstractItemView.NoDragDrop)
         if on != self.reorderable:
             self.reorderable = on
@@ -1025,7 +1062,7 @@ class TaskList(QListWidget):
     def hit(self, pos) -> tuple:
         """(task id, part) at a point in the list. part is -1 for ↑, +1 for ↓, 0 for the drag sign, else None."""
         item = self.itemAt(pos)
-        if not self.reorderable or item is None or not self.is_task_data(item.data(Qt.UserRole)):
+        if item is None or not self.is_task_data(item.data(Qt.UserRole)) or not self.movable_row(item.data(SECTION_ROLE)):
             return None, None
         r = self.visualItemRect(item)
         for delta in (-1, 1):
@@ -1075,9 +1112,10 @@ class TaskList(QListWidget):
 
 
 class TaskPanel(QWidget):
-    """The All tasks window: a one-line box to add a task, one list (in your order or by date, for all tasks
-    or one folder), a folder's notes when one folder is shown, a task's editor that unfolds under it in the
-    list, and the completed tasks. It is a normal window with a taskbar button, so it can be minimized."""
+    """The All tasks window: a one-line box to add a task, one list in three parts (Today and overdue, No date,
+    Upcoming; for all tasks or one folder), a folder's notes when one folder is shown, a task's editor that unfolds
+    under it in the list, and the completed tasks. It is a normal window with a taskbar button, so it can be
+    minimized."""
 
     def __init__(self, widget: "FocusWidget"):
         super().__init__(None, Qt.Window | Qt.WindowStaysOnTopHint)
@@ -1096,6 +1134,7 @@ class TaskPanel(QWidget):
         self._picks = 0  # counts selection changes, to tell a click that opens a task from one that folds it
         self._picks_at_press = -1
         self._pick_pending = False  # a task was picked while the button was still down; it opens on release
+        self._undated_ids: list = []  # ids of the tasks shown in No date, the part you can reorder
         c = widget.s["colors"]
 
         root = QVBoxLayout(self)
@@ -1139,15 +1178,6 @@ class TaskPanel(QWidget):
         self.filter_combo.setToolTip("Show one folder and its subfolders, the tasks without a folder, or all tasks")
         self.filter_combo.currentIndexChanged.connect(self._filter_changed)
         show.addWidget(self.filter_combo, 1)
-        show.addWidget(QLabel("Sort"))
-        self.sort_combo = QComboBox()
-        self.sort_combo.addItems(list(SORT_CHOICES))
-        self.sort_combo.setToolTip("My order: High, then Med, then Low; inside each tag, the order you set by "
-                                   "dragging. By date: dated tasks first, earliest first, then the rest by tag and "
-                                   "your order.")
-        self.sort_combo.setCurrentIndex(1 if widget.ui.get("panel_sort") == "date" else 0)
-        self.sort_combo.currentIndexChanged.connect(self._sort_changed)
-        show.addWidget(self.sort_combo)
         b_folders = QPushButton("Folders...")
         b_folders.setToolTip("Rename or delete folders")
         b_folders.clicked.connect(lambda: self.w.open_folders())
@@ -1242,8 +1272,8 @@ class TaskPanel(QWidget):
         self.list.setMinimumHeight(150)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setToolTip("Click a task to open it, click it again to fold it. Ctrl+click or Shift+click "
-                             "to pick several and give them a date or folder together. "
-                             "With Sort set to My order, drag tasks to reorder them.")
+                             "to pick several and give them a date or folder together. Click a heading to fold "
+                             "its part. In No date, drag tasks or use ↑ ↓ to reorder them.")
         self.list.itemSelectionChanged.connect(self._selection_changed)
         self.list.itemClicked.connect(self._item_clicked)
         self.list.viewport().installEventFilter(self)
@@ -1252,75 +1282,92 @@ class TaskPanel(QWidget):
         self.list.arrow.connect(self.move_task)
         root.addWidget(self.list, 1)
 
-        # -- the editor; it lives in the list, in a row right under the selected task
+        # -- the editor; it lives in the list, in a row right under the selected task. Five short rows:
+        # name and tag, minutes, dates, folder and repeat, details and buttons.
         self.editor, tc = card("")
         self.editor.findChild(QLabel, "heading").hide()
+        self.editor.layout().setSpacing(6)
         self.editor.hide()
+        nrow = QHBoxLayout()
         self.ed_name = QLineEdit()
         self.ed_name.setPlaceholderText("What is the task?")
         self.ed_name.textEdited.connect(self._apply_editor)
-        tc.addWidget(self.ed_name)
-        self.ed_time = TimePicker()
-        self.ed_time.changed.connect(self._apply_editor)
-        tc.addWidget(self.ed_time)
-        prow = QHBoxLayout()
-        prow.addWidget(self._row_label("Priority"))
+        nrow.addWidget(self.ed_name, 1)
         self.ed_priority = QButtonGroup(self)
         self.ed_priority.setExclusive(True)
         for value, label in PRIORITY_CHOICES:
-            b = QPushButton(label)  # a pill that turns green when chosen
+            b = QPushButton(f"● {label}")  # a pill that turns green when chosen; the dot has the tag's color
             b.setObjectName("pill")
             b.setCheckable(True)
             b.setProperty("priority", value)
+            b.setToolTip(f"Tag: {label}")
+            b.setStyleSheet(f"QPushButton#pill {{ color: {PRIORITY_DOT[value]}; }}"
+                            f"QPushButton#pill:checked {{ color: #2F4A44; }}")
             self.ed_priority.addButton(b)
-            prow.addWidget(b)
+            nrow.addWidget(b)
         self.ed_priority.buttonToggled.connect(lambda _b, on: on and self._apply_editor())
-        prow.addStretch()
-        tc.addLayout(prow)
-        self.ed_details = QPlainTextEdit()
-        self.ed_details.setPlaceholderText("Details (optional): the first step, a link, what done looks like")
-        self.ed_details.setFixedHeight(max(DETAILS_MIN_H, int(self.w.ui.get("details_h", DETAILS_DEFAULT_H))))
-        self.ed_details.textChanged.connect(self._apply_editor)
-        tc.addWidget(self.ed_details)
-        grip = DragHandle(self.ed_details)
-        grip.moved.connect(self._details_resized)
-        tc.addWidget(grip)
+        tc.addLayout(nrow)
+        self.ed_time = TimePicker()
+        self.ed_time.setToolTip("How long it takes")
+        self.ed_time.changed.connect(self._apply_editor)
+        tc.addWidget(self.ed_time)
         mark = c["disk_remaining"]
+        drow = QHBoxLayout()
+        lab = QLabel("📅 Due")
+        lab.setToolTip("A hard date: a meeting, an event, or a date it must be done by")
+        drow.addWidget(lab)
+        self.ed_deadline = DateButton(self.w.today, mark)
+        self.ed_deadline.changed.connect(self._apply_editor)
+        self.ed_deadline.changed.connect(lambda *_: self._sync_field_states())
+        drow.addWidget(self.ed_deadline)
         self.ed_deadline_time = QLineEdit()
-        self.ed_deadline_time.setPlaceholderText("time (optional)")
-        self.ed_deadline_time.setFixedWidth(120)
+        self.ed_deadline_time.setPlaceholderText("time")
+        self.ed_deadline_time.setFixedWidth(80)
         self.ed_deadline_time.setToolTip(TIME_TIP)
         self.ed_deadline_time.editingFinished.connect(self._deadline_time_done)
-        self.ed_deadline = self._date_row(tc, "Deadline", "A hard date the task must be done by", mark,
-                                          extra=self.ed_deadline_time)
-        self.ed_deadline.changed.connect(lambda *_: self._sync_field_states())
-        self.ed_target = self._date_row(tc, "Aim to finish by", "The date you expect to finish. Not a hard limit.",
-                                        mark)
+        drow.addWidget(self.ed_deadline_time)
+        drow.addSpacing(10)
+        lab = QLabel("🎯 Aim")
+        lab.setToolTip("The date you aim to finish by. Not a hard limit; it can be done earlier.")
+        drow.addWidget(lab)
+        self.ed_target = DateButton(self.w.today, mark)
+        self.ed_target.changed.connect(self._apply_editor)
+        drow.addWidget(self.ed_target)
+        drow.addStretch()
+        tc.addLayout(drow)
         frow = QHBoxLayout()
-        frow.addWidget(self._row_label("Folder"))
+        lab = QLabel("📁")
+        lab.setToolTip("Folder")
+        frow.addWidget(lab)
         self.ed_folder = QComboBox()
+        self.ed_folder.setToolTip("Folder")
+        self.ed_folder.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.ed_folder.setMinimumContentsLength(8)  # a long folder name never makes the editor wider than the list
         self.ed_folder.currentIndexChanged.connect(self._editor_folder_changed)
         frow.addWidget(self.ed_folder, 1)
-        tc.addLayout(frow)
-        rrow = QHBoxLayout()
-        rrow.addWidget(self._row_label("Repeat"))
+        frow.addSpacing(10)
+        lab = QLabel("🔁")
+        lab.setToolTip("Repeat")
+        frow.addWidget(lab)
         self.ed_repeat = QComboBox()
+        self.ed_repeat.setToolTip("Repeat")
+        self.ed_repeat.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.ed_repeat.setMinimumContentsLength(8)
         self.ed_repeat.addItems(list(REPEAT_CHOICES))
         self.ed_repeat.currentIndexChanged.connect(self._repeat_changed)
-        rrow.addWidget(self.ed_repeat)
+        frow.addWidget(self.ed_repeat)
         self.ed_every = QSpinBox()
         self.ed_every.setRange(1, 365)
         self.ed_every.setValue(2)
         self.ed_every.setPrefix("every ")
         self.ed_every.setSuffix(" days")
         self.ed_every.valueChanged.connect(self._apply_editor)
-        rrow.addWidget(self.ed_every)
-        rrow.addStretch()
-        tc.addLayout(rrow)
+        frow.addWidget(self.ed_every)
+        tc.addLayout(frow)
         self.days_row = QWidget()
-        drow = QHBoxLayout(self.days_row)
-        drow.setContentsMargins(0, 0, 0, 0)
-        drow.setSpacing(6)
+        dayrow = QHBoxLayout(self.days_row)
+        dayrow.setContentsMargins(0, 0, 0, 0)
+        dayrow.setSpacing(6)
         self.ed_days: list[QPushButton] = []
         for label in DAY_LABELS:
             cb = QPushButton(label)  # a pill that turns green when its day is chosen
@@ -1328,9 +1375,19 @@ class TaskPanel(QWidget):
             cb.setCheckable(True)
             cb.toggled.connect(self._apply_editor)
             self.ed_days.append(cb)
-            drow.addWidget(cb)
-        drow.addStretch()
+            dayrow.addWidget(cb)
+        dayrow.addStretch()
         tc.addWidget(self.days_row)
+        self.ed_details = QPlainTextEdit()
+        self.ed_details.setPlaceholderText("Details (optional): the first step, a link, what done looks like")
+        self._details_base_h = max(DETAILS_EDITOR_MIN_H, int(self.w.ui.get("details_h2", DETAILS_EDITOR_H)))
+        self.ed_details.setFixedHeight(self._details_base_h)
+        self.ed_details.textChanged.connect(self._apply_editor)
+        self.ed_details.textChanged.connect(self._fit_details)
+        tc.addWidget(self.ed_details)
+        grip = DragHandle(self.ed_details, DETAILS_EDITOR_MIN_H)
+        grip.moved.connect(self._details_resized)
+        tc.addWidget(grip)
         arow = QHBoxLayout()
         self.b_up = QPushButton("↑")
         self.b_up.clicked.connect(lambda: self.move_selected(-1))
@@ -1379,33 +1436,12 @@ class TaskPanel(QWidget):
         root.addWidget(self.done_box)
 
         # The mouse wheel scrolls the window; it changes a box's value only after you click into the box.
-        self._wheel_guarded = (self.filter_combo, self.sort_combo, self.bulk_folder, self.ed_folder, self.ed_repeat, self.ed_every)
+        self._wheel_guarded = (self.filter_combo, self.bulk_folder, self.ed_folder, self.ed_repeat, self.ed_every)
         for box in self._wheel_guarded:
             box.setFocusPolicy(Qt.StrongFocus)
             box.installEventFilter(self)
         self._fill_folder_combos()
         self.show_status(widget.status_message)
-
-    # -- small builders
-    @staticmethod
-    def _row_label(text: str) -> QLabel:
-        lab = QLabel(text)
-        lab.setMinimumWidth(110)
-        return lab
-
-    def _date_row(self, lay: QVBoxLayout, text: str, tip: str, mark: str, extra: QWidget | None = None) -> DateButton:
-        row = QHBoxLayout()
-        lab = self._row_label(text)
-        lab.setToolTip(tip)
-        row.addWidget(lab)
-        button = DateButton(self.w.today, mark)
-        button.changed.connect(self._apply_editor)
-        row.addWidget(button)
-        if extra is not None:
-            row.addWidget(extra)
-        row.addStretch()
-        lay.addLayout(row)
-        return button
 
     def show_status(self, message: str):
         """A warning under the header, such as a list saved by a newer version of the app."""
@@ -1463,8 +1499,20 @@ class TaskPanel(QWidget):
         self.w.ui["panel_full"] = self.isFullScreen()
 
     def _details_resized(self, h: int):
-        self.w.ui["details_h"] = h
+        """The details box was dragged to height h: that is its height from now on when it has little text."""
+        self._details_base_h = h
+        self.w.ui["details_h2"] = h
         self._fit_editor()
+
+    def _fit_details(self):
+        """Grow the details box to show all its text (up to DETAILS_EDITOR_MAX_H), never below its set height.
+        Example: base 52 px; ten lines of text make it about 180 px; clearing the text brings it back to 52."""
+        doc = self.ed_details.document()
+        need = int(doc.size().height() * QFontMetrics(self.ed_details.font()).lineSpacing()) + 18  # size in lines
+        h = max(self._details_base_h, min(DETAILS_EDITOR_MAX_H, need))
+        if h != self.ed_details.height():
+            self.ed_details.setFixedHeight(h)
+            self._fit_editor()
 
     def _toggle_completed(self):
         self.done_box.setVisible(not self.done_box.isVisible())
@@ -1487,8 +1535,7 @@ class TaskPanel(QWidget):
             text = f"{due_text(t)} · {text}"
         if show_folder and t.folder:
             text += f"   📁 {t.folder}"
-        tag = PRIORITY_TAG.get(t.priority)
-        return f"{tag} · {text}" if t.priority in ("high", "low") else text  # Medium, the default, has no tag
+        return text  # the tag shows as the colored dot the row starts with
 
     def filter_path(self) -> str | None:
         """The folder the list is filtered to, fc.NO_FOLDER for the tasks without a folder, or None for all tasks."""
@@ -1499,25 +1546,34 @@ class TaskPanel(QWidget):
         path = self.filter_path()
         return None if path == fc.NO_FOLDER else path
 
-    def by_date(self) -> bool:
-        return self.sort_combo.currentIndex() == 1
-
-    def _shown_tasks(self) -> list:
-        """The tasks in the list, in its order, with DIVIDER_ROW between dated and other tasks (By date).
-        My order: High, then Medium, then Low, your order inside each tag."""
+    def _sections(self) -> list:
+        """[(key, heading, tasks)] for the three parts of the list (fc.list_sections), filtered to the folder shown."""
         path = self.filter_path()
-        if not self.by_date():
-            return fc.by_priority(t for t in self.w.plan.tasks if fc.in_folder(t, path))
-        dated, ranked = (([t for t in part if fc.in_folder(t, path)])
-                         for part in fc.display_sections(self.w.plan.tasks, self.w.today()))
-        return dated + ([DIVIDER_ROW] if dated and ranked else []) + ranked
+        parts = fc.list_sections(self.w.plan.tasks, self.w.today())
+        return [(key, heading, [t for t in part if fc.in_folder(t, path)])
+                for (key, heading, _), part in zip(SECTIONS, parts)]
+
+    def section_folded(self, key: str) -> bool:
+        folded = dict((k, f) for k, _, f in SECTIONS)
+        return bool(self.w.ui.get(f"fold_{key}", folded[key]))
+
+    def toggle_section(self, key: str):
+        """Fold a part of the list away, or unfold it."""
+        self.w.ui[f"fold_{key}"] = not self.section_folded(key)
+        self.refresh()
+
+    def _section_of(self, task_id) -> str | None:
+        for key, _, tasks in self._sections():
+            if any(t.id == task_id for t in tasks):
+                return key
+        return None
 
     def _task_by_id(self, task_id) -> fc.Task | None:
         return next((t for t in self.w.plan.tasks if t.id == task_id), None)
 
     @staticmethod
     def _is_task_row(item: QListWidgetItem | None) -> bool:
-        return item is not None and item.data(Qt.UserRole) not in (None, EDITOR_ROW, DIVIDER_ROW)
+        return item is not None and TaskList.is_task_data(item.data(Qt.UserRole))
 
     def _row_of(self, task_id) -> int:
         for i in range(self.list.count()):
@@ -1539,6 +1595,9 @@ class TaskPanel(QWidget):
         """Rebuild the list. `select` is the id of the task to open (None for none); by default the same
         task stays open."""
         keep = self.selected_ids() if select is _KEEP else ([] if select is None else [select])
+        for key in {self._section_of(i) for i in keep} - {None}:
+            if self.section_folded(key):
+                self.w.ui[f"fold_{key}"] = False  # a picked task (just added, or given a later date) stays in view
         focus = QApplication.focusWidget()
         focus = focus if focus is not None and self.editor.isAncestorOf(focus) else None
         scrolled = self.list.verticalScrollBar().value()  # the rebuilt list stays where it was
@@ -1546,34 +1605,41 @@ class TaskPanel(QWidget):
         self._detach_editor()
         self._fill_folder_combos()
         show_folder = self.filter_path() is None
-        dim = QColor(self.w.s["colors"]["text_dim"])
         self.list.clear()
-        for t in self._shown_tasks():
-            if t is DIVIDER_ROW:
-                item = QListWidgetItem("──  no date, by tag and your order  ──")
-                item.setData(Qt.UserRole, DIVIDER_ROW)
-                item.setFlags(Qt.NoItemFlags)
-                item.setTextAlignment(Qt.AlignCenter)
-                item.setForeground(dim)
-                self.list.addItem(item)
+        self._undated_ids = []
+        for key, heading, tasks in self._sections():
+            if not tasks:
+                continue  # an empty part has no heading
+            folded = self.section_folded(key)
+            head = QListWidgetItem(f"{'▸' if folded else '▾'} {heading} ({len(tasks)})")
+            head.setData(Qt.UserRole, SECTION_ROW + key)
+            head.setFlags(Qt.ItemIsEnabled)  # clickable (folds it), never picked or dragged
+            head.setToolTip("Click to fold or unfold")
+            self.list.addItem(head)
+            if key == "undated":
+                self._undated_ids = [t.id for t in tasks]
+            if folded:
                 continue
-            item = QListWidgetItem(self._label(t, show_folder))
-            item.setData(Qt.UserRole, t.id)
-            tips = [t.details] if t.details.strip() else []
-            if t.deadline:
-                hm = fc.fmt_hm(t.deadline_time) if not t.repeat else ""
-                tips.append(f"Deadline {short_date(t.deadline)}" + (f" at {hm}" if hm else ""))
-            if t.target:
-                tips.append(f"Aim to finish by {short_date(t.target)}")
-            if (t.deadline and not t.repeat) or (t.repeat and fc.next_due_day(t, self.w.today())):
-                item.setForeground(QColor(DUE_RED))
-            if self.w.is_asleep(t):
-                item.setForeground(dim)
-                tips.append(self._rest_text(t))
-            if tips:
+            for t in tasks:
+                item = QListWidgetItem(self._label(t, show_folder))
+                item.setData(Qt.UserRole, t.id)
+                item.setData(SECTION_ROLE, key)
+                item.setData(PRIORITY_ROLE, t.priority)
+                if key != "undated":
+                    item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)  # dated tasks follow their dates
+                tips = [f"Tag: {PRIORITY_TAG.get(t.priority, 'Med')}"]
+                if t.details.strip():
+                    tips.append(t.details)
+                if t.deadline:
+                    hm = fc.fmt_hm(t.deadline_time) if not t.repeat else ""
+                    tips.append(f"Deadline {short_date(t.deadline)}" + (f" at {hm}" if hm else ""))
+                if t.target:
+                    tips.append(f"Aim to finish by {short_date(t.target)}")
+                if self.w.is_asleep(t):
+                    tips.append(self._rest_text(t))
                 item.setToolTip("\n".join(tips))
-            self.list.addItem(item)
-        self.list.set_reorderable(not self.by_date())
+                self.list.addItem(item)
+        self.list.set_reorderable(True)
         rows = [r for r in (self._row_of(i) for i in keep) if r >= 0]
         for r in rows:
             self.list.item(r).setSelected(True)
@@ -1717,7 +1783,9 @@ class TaskPanel(QWidget):
         holder = QWidget()
         holder.setAttribute(Qt.WA_NoMousePropagation)  # a click beside the fields must not change the selection
         lay = QVBoxLayout(holder)
-        lay.setContentsMargins(16, 2, 4, 8)
+        # The list places a row's widget after the rows' left padding (ROW_PAD_L) but keeps the full row width,
+        # so the right margin gives that much back and the editor ends inside the list.
+        lay.setContentsMargins(0, 2, TaskList.ROW_PAD_L + 4, 8)
         lay.addWidget(self.editor)
         self.editor.show()
         self.list.setItemWidget(item, holder)
@@ -1777,7 +1845,12 @@ class TaskPanel(QWidget):
                 self.list.scrollToItem(current)  # the task's own row stays in view too
 
     def _item_clicked(self, item: QListWidgetItem):
-        """A click on the open task (one that did not just open it) folds it."""
+        """A click on a heading folds or unfolds its part. A click on the open task (one that did not just open
+        it) folds it."""
+        data = item.data(Qt.UserRole)
+        if isinstance(data, str) and data.startswith(SECTION_ROW):
+            self.toggle_section(data[len(SECTION_ROW):])
+            return
         if self._picks == self._picks_at_press and self.selected_ids() == [item.data(Qt.UserRole)]:
             self.fold()
 
@@ -1874,10 +1947,6 @@ class TaskPanel(QWidget):
             self.flush_notes()
             self.refresh()
 
-    def _sort_changed(self, *_):
-        self.w.ui["panel_sort"] = "date" if self.by_date() else "order"
-        self.refresh()
-
     def _on_timer_selected(self) -> bool:
         """True when Start should pause or resume the task on the timer: it is selected, or nothing is."""
         t = self.selected_task()
@@ -1924,7 +1993,7 @@ class TaskPanel(QWidget):
     def _sync_field_states(self):
         """A repeating task has no aim-to-finish date; its deadline is the last day it repeats. Show the day
         boxes or the day count only for their rule.
-        Up and down work only in My order, where you set the order."""
+        Up and down work only in No date, where you set the order; dated tasks follow their dates."""
         kind = REPEAT_KINDS[self.ed_repeat.currentIndex()]
         self.ed_deadline.setToolTip("Click to pick a date" if kind is None
                                     else "The last day it repeats. After that it leaves the list.")
@@ -1937,9 +2006,11 @@ class TaskPanel(QWidget):
             self.ed_deadline_time.clear()
         self.days_row.setVisible(kind == "days")
         self.ed_every.setVisible(kind == "every")
+        t = self.selected_task()
+        movable = t is not None and t.id in self._undated_ids
         for b, tip in ((self.b_up, "Move up"), (self.b_down, "Move down")):
-            b.setEnabled(not self.by_date())
-            b.setToolTip(tip if not self.by_date() else "Set Sort to My order to move tasks")
+            b.setEnabled(movable)
+            b.setToolTip(tip if movable else "Only tasks with no date can be moved; dated tasks follow their dates")
         self._fit_editor()
 
     def _editor_values(self) -> dict:
@@ -2107,7 +2178,7 @@ class TaskPanel(QWidget):
         self.w.plan.tasks = [by_id[next(new)] if t.id in shown else t for t in tasks]
 
     def _rows_moved(self, *_):
-        if self._updating or self.by_date():
+        if self._updating:
             return
         self._apply_order(self._shown_ids())
         self._pick_pending = False
@@ -2120,13 +2191,13 @@ class TaskPanel(QWidget):
             self.move_task(t.id, delta)
 
     def move_task(self, task_id, delta: int):
-        """Move a task one place up (-1) or down (+1) among the tasks shown with the same tag. My order only."""
+        """Move a task one place up (-1) or down (+1) among the No date tasks shown with the same tag."""
         t = self._task_by_id(task_id)
         if t is None:
             return
-        ids = [i for i in self._shown_ids()
-               if fc.priority_rank(self._task_by_id(i) or t) == fc.priority_rank(t)]
-        if self.by_date() or task_id not in ids:
+        ids = [i for i in self._shown_ids() if i in self._undated_ids
+               and fc.priority_rank(self._task_by_id(i) or t) == fc.priority_rank(t)]
+        if task_id not in ids:
             return
         row = ids.index(task_id)
         dst = row + delta
@@ -2185,6 +2256,149 @@ class TaskPanel(QWidget):
 
 
 # ---------------------------------------------------------------- the widget
+
+class AtHandWindow(QWidget):
+    """Task at hand: quick notes for the small things you are in the middle of, so you remember to check
+    back. Each note can be ticked off (it goes away), edited, deleted, or turned into a task in the list.
+    The notes are part of the list file, so the phone shows them too."""
+
+    def __init__(self, widget: "FocusWidget"):
+        super().__init__(None, Qt.Tool | Qt.WindowStaysOnTopHint)
+        self.w = widget
+        self.setWindowTitle("Task at hand")
+        self.setWindowIcon(QIcon(str(resource_dir() / "assets" / "icon.ico")))
+        self.setStyleSheet(panel_stylesheet(widget.s["colors"]))
+        self.resize(int(widget.ui.get("hand_w", 380)), int(widget.ui.get("hand_h", 360)))
+        if "hand_x" in widget.ui and "hand_y" in widget.ui:
+            at = QRect(int(widget.ui["hand_x"]), int(widget.ui["hand_y"]), self.width(), self.height())
+            if any(sc.availableGeometry().intersects(at) for sc in QApplication.screens()):
+                self.move(at.topLeft())  # only if that place is still on a screen
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 18)
+        root.setSpacing(10)
+        title = QLabel("📌 Task at hand")
+        title.setObjectName("title")
+        root.addWidget(title)
+        hint = QLabel("Small things you are in the middle of. Tick one when it is done, or turn it into a task.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
+        self.ed_new = QLineEdit()
+        self.ed_new.setPlaceholderText("+ Jot it down and press Enter")
+        self.ed_new.returnPressed.connect(lambda: self.add())
+        root.addWidget(self.ed_new)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body = QWidget()
+        self.rows = QVBoxLayout(self.body)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(4)
+        self.rows.addStretch()
+        self.scroll.setWidget(self.body)
+        root.addWidget(self.scroll, 1)
+        self.empty = QLabel("Nothing at hand.")
+        self.empty.setObjectName("hint")
+        root.addWidget(self.empty)
+        self.note_rows: list[QWidget] = []
+
+    def _note(self, note_id) -> dict | None:
+        return next((x for x in self.w.at_hand if x.get("id") == note_id), None)
+
+    def refresh(self):
+        """One card per note, oldest first: a tick box, the text with the time it was jotted under it
+        ("9:05" today, else the day), and ✎ → Task ✕."""
+        for row in self.note_rows:
+            row.deleteLater()
+        self.note_rows = []
+        today = self.w.today().isoformat()
+        for x in self.w.at_hand:
+            row, lay = card("")
+            row.findChild(QLabel, "heading").hide()
+            lay.setContentsMargins(10, 6, 6, 6)
+            line = QHBoxLayout()
+            line.setSpacing(6)
+            tick = QCheckBox()
+            tick.setToolTip("Done: tick it off")
+            tick.toggled.connect(lambda on, i=x["id"]: on and self.check_off(i))
+            line.addWidget(tick, 0, Qt.AlignTop)
+            words = QVBoxLayout()
+            words.setSpacing(0)
+            text = QLabel(x.get("text", ""))
+            text.setTextFormat(Qt.PlainText)
+            text.setWordWrap(True)
+            text.setToolTip("Double-click to edit")
+            text.mouseDoubleClickEvent = lambda _e, i=x["id"]: self.edit(i)
+            words.addWidget(text)
+            at = x.get("at") or ""
+            when = QLabel(at[11:16] if at[:10] == today else short_date(at[:10]))
+            when.setObjectName("hint")
+            words.addWidget(when)
+            line.addLayout(words, 1)
+            for label, tip, fn in (("✎", "Edit", self.edit), ("→ Task", "Move it to the task list", self.to_task),
+                                   ("✕", "Delete", self.delete)):
+                b = QPushButton(label)
+                b.setObjectName("quiet")
+                b.setToolTip(tip)
+                b.setStyleSheet("padding: 4px 6px;")
+                b.clicked.connect(lambda _=False, i=x["id"], fn=fn: fn(i))
+                line.addWidget(b, 0, Qt.AlignTop)
+            lay.addLayout(line)
+            self.rows.insertWidget(self.rows.count() - 1, row)  # before the stretch at the end
+            self.note_rows.append(row)
+        self.empty.setVisible(not self.w.at_hand)
+
+    def add(self, text: str | None = None):
+        """Add the note typed in the box (or `text`), stamped with the time now."""
+        text = (self.ed_new.text() if text is None else text).strip()
+        if not text:
+            return
+        self.w.at_hand.append({"id": fc.new_id(), "at": f"{datetime.now():%Y-%m-%d %H:%M}", "text": text,
+                               "updated_at": fc.EPOCH})
+        self.ed_new.clear()
+        self.w.at_hand_changed()
+
+    def edit(self, note_id, new_text: str | None = None):
+        """Change a note's text. `new_text` skips the dialog (tests)."""
+        x = self._note(note_id)
+        if x is None:
+            return
+        if new_text is None:
+            new_text, ok = QInputDialog.getText(self, "Edit note", "Note:", text=x.get("text", ""))
+            if not ok:
+                return
+        if new_text.strip() and new_text.strip() != x.get("text"):
+            x["text"] = new_text.strip()
+            self.w.at_hand_changed()
+
+    def check_off(self, note_id):
+        """Done with it: the note goes away."""
+        self.delete(note_id)
+
+    def delete(self, note_id):
+        x = self._note(note_id)
+        if x is not None:
+            self.w.at_hand.remove(x)
+            self.w.at_hand_changed()
+
+    def to_task(self, note_id):
+        x = self._note(note_id)
+        if x is not None:
+            self.w.note_to_task(x)
+
+    def showEvent(self, e):
+        self.refresh()
+        super().showEvent(e)
+
+    def resizeEvent(self, e):
+        self.w.ui["hand_w"], self.w.ui["hand_h"] = self.width(), self.height()
+        super().resizeEvent(e)
+
+    def moveEvent(self, e):
+        if self.isVisible():
+            self.w.ui["hand_x"], self.w.ui["hand_y"] = self.x(), self.y()
+        super().moveEvent(e)
+
 
 class DayPlanWindow(QWidget):
     """The day plan made by the planner (on GitHub every evening, or with Re-plan now), in its own window."""
@@ -2378,6 +2592,7 @@ class FocusWidget(QWidget):
         self._build_buttons()
         self.panel = TaskPanel(self)
         self.plan_window = DayPlanWindow(self)
+        self.hand_window = AtHandWindow(self)
         if self._gh_cfg is not None:
             token = self.saved_token()
             if token:
@@ -2486,7 +2701,8 @@ class FocusWidget(QWidget):
         """The live list as one State (the same task objects, not copies)."""
         idx = next((i for i, t in enumerate(self.plan.tasks) if t is self.active), 0)
         return fc.State(self.plan, idx, self.timer, None, self.completed, self.deleted, self.order_updated_at,
-                        self.planner, self.folders, self.folders_updated_at, self.folder_notes, self.progress)
+                        self.planner, self.folders, self.folders_updated_at, self.folder_notes, self.progress,
+                        self.at_hand)
 
     def add_folder(self, path: str):
         """Add a folder (and its parent folders) to the known folders."""
@@ -2523,7 +2739,7 @@ class FocusWidget(QWidget):
         self.deleted, self.order_updated_at = dict(st.deleted), st.order_updated_at
         self.planner = st.planner if st.planner is not None else copy.deepcopy(fc.DEFAULT_PLANNER)
         self.folders, self.folders_updated_at = list(st.folders), st.folders_updated_at
-        self.folder_notes, self.progress = st.folder_notes, st.progress
+        self.folder_notes, self.progress, self.at_hand = st.folder_notes, st.progress, st.at_hand
         self.timer.checkpoints = tuple(sorted(self.s["checkpoints"]))
         self.active: fc.Task | None = None
         if self.timer.running:
@@ -2533,7 +2749,7 @@ class FocusWidget(QWidget):
         self.timer.tick(datetime.now())  # catch up the clock; checkpoints already passed do not pulse or chime
 
     def _snapshot(self) -> dict:
-        """The live list as a version 4 document (a copy). It is what the next save compares against."""
+        """The live list as a version 6 document (a copy). It is what the next save compares against."""
         return self.build_doc()
 
     def _mark_imported(self):
@@ -2616,6 +2832,7 @@ class FocusWidget(QWidget):
                 ("✓", "Done (D)", self.done),
                 ("☰", "All tasks (Enter)", self.open_panel),
                 ("📅", "Day plan (P)", self.toggle_day_plan),
+                ("📌", "Task at hand (H)", self.toggle_at_hand),
                 ("–", "Shrink to a small circle (M). Click the circle to expand", lambda: self.set_mini(True)),
                 ("✕", "Hide widget (Esc). Ctrl+Alt+F or the tray icon brings it back", self.hide)]
         self.btn_toggle = None
@@ -2743,7 +2960,7 @@ class FocusWidget(QWidget):
 
     # -- building and writing the shared document (one place each)
     def build_doc(self) -> dict:
-        """The whole live list as a state.json version 4 document, not stamped yet."""
+        """The whole live list as a state.json version 6 document, not stamped yet."""
         doc = fc.state_to_doc(self.state_obj())
         doc["geometry"] = None  # the window position stays on each computer
         return doc
@@ -2772,6 +2989,9 @@ class FocusWidget(QWidget):
         notes = {x["id"]: x["updated_at"] for x in doc["progress"]}
         for x in self.progress:
             x["updated_at"] = notes.get(x["id"], x.get("updated_at", fc.EPOCH))
+        hand = {x["id"]: x["updated_at"] for x in doc["at_hand"]}
+        for x in self.at_hand:
+            x["updated_at"] = hand.get(x["id"], x.get("updated_at", fc.EPOCH))
         self._last_doc = doc
         self._stamp_import = False
 
@@ -3135,10 +3355,45 @@ class FocusWidget(QWidget):
             self._refresh_plan_window()
 
     def _refresh_plan_window(self):
-        """Redraw the Day plan window if it is open (task names and finished tasks change how it looks)."""
+        """Redraw the Day plan and Task at hand windows if they are open (task names and finished tasks change
+        how the plan looks; a sync can bring notes from the phone)."""
         window = getattr(self, "plan_window", None)  # None while the widget is still being built
         if window is not None and window.isVisible():
             window.refresh_plan()
+        hand = getattr(self, "hand_window", None)
+        if hand is not None and hand.isVisible():
+            hand.refresh()
+
+    # -- Task at hand
+    def toggle_at_hand(self):
+        """Open the Task at hand window, or close it if it is open."""
+        if self.hand_window.isVisible():
+            self.hand_window.hide()
+        else:
+            self.open_at_hand()
+
+    def open_at_hand(self):
+        self.hand_window.show()
+        self.hand_window.raise_()
+        self.hand_window.activateWindow()
+        self.hand_window.ed_new.setFocus()
+
+    def at_hand_changed(self):
+        """Save after a note was added, edited or removed, and redraw the window and the timer's count."""
+        self.changed()
+        if self.hand_window.isVisible():
+            self.hand_window.refresh()
+
+    def note_to_task(self, note: dict):
+        """Turn a Task at hand note into a task at the end of the list (Med, the default minutes, no folder),
+        drop the note, and open the new task in All tasks so a date or tag can be set."""
+        t = fc.Task(note.get("text") or "Task", int(self.s["default_block_minutes"]))
+        self.plan.tasks.append(t)
+        if note in self.at_hand:
+            self.at_hand.remove(note)
+        self.at_hand_changed()
+        self.open_panel()
+        self.panel.refresh(t.id)
 
     def toggle_day_plan(self):
         """Open the Day plan window, or close it if it is open."""
@@ -3237,6 +3492,8 @@ class FocusWidget(QWidget):
             self.set_mini(not self.mini)
         elif t.lower() == "p":
             self.toggle_day_plan()
+        elif t.lower() == "h":
+            self.toggle_at_hand()
         elif k in (Qt.Key_Return, Qt.Key_Enter):
             self.open_panel()
         elif k == Qt.Key_Escape:
@@ -3562,6 +3819,8 @@ class FocusWidget(QWidget):
             more = f" ({left} more after this)" if (self.timer.running and left > 0) else \
                    (f" ({left} tasks)" if not self.timer.running else " (last task)")
             lines.append((f"list ends about {fin:%I:%M %p}".lstrip("0").replace(" 0", " ") + more, True))
+        if self.at_hand:
+            return lines[:3] + [(f"📌 {len(self.at_hand)} at hand (H)", False)]
         return lines[:4]
 
 
@@ -3602,6 +3861,7 @@ class TrayController:
         menu.addAction(self.act_toggle)
         menu.addAction(QAction("All tasks…", menu, triggered=widget.open_panel))
         menu.addAction(QAction("Day plan...", menu, triggered=widget.open_day_plan))
+        menu.addAction(QAction("Task at hand...", menu, triggered=widget.open_at_hand))
         menu.addAction(QAction("Shrink / expand", menu, triggered=lambda: widget.set_mini(not widget.mini)))
         menu.addAction(QAction("Start / pause", menu, triggered=widget.toggle_run))
         menu.addAction(QAction("Folders...", menu, triggered=widget.open_folders))

@@ -5,7 +5,7 @@ import {
   EPOCH, WEEKDAY_KEYS, newId, clone, zonedParts, displaySections, reorderRanked, isActive, isDated,
   nextActiveDay, nextDueDay, expiredRepeats, nextBlock, finishTask, timerElapsedS, timerView, timerTick, timerStart, timerPause,
   timerResume, timerAddMinutes, timerSkip, roundHalfEven, addFolder, weekday, taskDate, deepEqual,
-  emptyDoc, normalizeDoc, VersionError, STATE_VERSION, parseHm, PRIORITIES, priorityRank, byPriority,
+  emptyDoc, normalizeDoc, VersionError, STATE_VERSION, parseHm, PRIORITIES, priorityRank, byPriority, listSections,
 } from "./core.js";
 
 export const TIME_PRESETS = [5, 10, 15, 25, 30, 45, 60, 90];
@@ -151,6 +151,14 @@ export function mascot(doc, nowNaive, celebrating) {
 /** My order as the List tab shows it: High, then Medium, then Low, your order inside each tag. */
 export function myOrder(tasks) {
   return byPriority(tasks);
+}
+
+/** The List tab's three parts: [{key, heading, tasks}] for Today and overdue, No date and Upcoming. */
+export function listParts(tasks, today) {
+  const [now, undated, upcoming] = listSections(tasks, today);
+  return [{ key: "now", heading: "Today and overdue", tasks: now },
+    { key: "undated", heading: "No date", tasks: undated },
+    { key: "upcoming", heading: "Upcoming", tasks: upcoming }];
 }
 
 /** Tasks in the order the List tab's By date view shows them: dated tasks (repeats by the next day they come
@@ -311,6 +319,7 @@ export function putBack(doc, doneId) {
   const t = Object.assign(blankTask(), {
     name: d.name, estimate_min: d.estimate_min, details: d.details || "",
     deadline: d.deadline || null, target: d.target || null, folder: d.folder || null,
+    deadline_time: d.deadline_time || null, priority: PRIORITIES.includes(d.priority) ? d.priority : "med",
   });
   doc.plan.tasks.unshift(t);
   doc.done = doc.done.filter((x) => x.id !== doneId);
@@ -602,4 +611,46 @@ export function deleteProgress(doc, id) {
   const before = (doc.progress || []).length;
   doc.progress = (doc.progress || []).filter((n) => n.id !== id);
   return doc.progress.length !== before;
+}
+
+// ---------------------------------------------------------------- Task at hand (like the desktop's AtHandWindow)
+
+/** The Task at hand notes, oldest first. */
+export function atHandNotes(doc) {
+  return [...(doc.at_hand || [])].sort((a, b) => (a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1));
+}
+
+/** Jot a note, stamped `now` (localNow). Returns it, or null for empty text. */
+export function addAtHand(doc, text, now) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  const x = { id: newId(), at: `${now.day} ${now.hhmm}`, text: t, updated_at: EPOCH };
+  (doc.at_hand || (doc.at_hand = [])).push(x);
+  return x;
+}
+
+/** Change a note's text. Returns false when there is nothing to change. */
+export function editAtHand(doc, id, text) {
+  const x = (doc.at_hand || []).find((n) => n.id === id);
+  const t = String(text || "").trim();
+  if (!x || !t || t === x.text) return false;
+  x.text = t;
+  return true;
+}
+
+/** Tick a note off or delete it (the save leaves a tombstone so other devices drop it too). */
+export function removeAtHand(doc, id) {
+  const before = (doc.at_hand || []).length;
+  doc.at_hand = (doc.at_hand || []).filter((n) => n.id !== id);
+  return doc.at_hand.length !== before;
+}
+
+/** Turn a note into a task at the end of the list (Med, the default minutes) and drop the note. `fields` can
+ * set more of the task, as the editor does. Returns the task, or null when the note is gone. */
+export function atHandToTask(doc, id, fields = {}) {
+  const x = (doc.at_hand || []).find((n) => n.id === id);
+  if (!x) return null;
+  const t = addTask(doc, { name: x.text, ...fields });
+  if (t) removeAtHand(doc, id);
+  return t;
 }

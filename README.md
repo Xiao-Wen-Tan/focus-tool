@@ -20,26 +20,33 @@ automatic day plan that lays your tasks out against your working hours.
    priority tag, so tasks you entered earlier stay above them.
 
    Each task has a **priority tag**: Low, Med or High (Med for a new task).
-   Pick it with the Low / Med / High buttons in the task's editor. High and Low
-   tasks show their tag at the start of the row, for example "High · 60m ·
-   Email cleanup"; Med tasks show none.
+   Pick it with the Low / Med / High buttons in the task's editor. Every row
+   starts with a dot in its tag's colour: red for High, amber for Med, grey for
+   Low. The text itself stays in the normal colour.
 
-3. **Your list** has two ways to sort, picked with "Sort" on the desktop and
-   the "My order" / "By date" tabs on the phone:
-   - **My order**, every task, dated or not: High tasks first, then Med, then
-     Low, and inside each tag the order you put them in. On the desktop, drag
-     a task by the ≡ sign at its left, or use the ↑ ↓ at its right. Pressing a
+3. **Your list** is in three parts, on the desktop and on the phone. Click a
+   part's heading to fold it away or open it again.
+   - **Today and overdue**: tasks dated today or earlier (a missed date shows
+     first), and repeating tasks that come up today.
+   - **No date**: tasks without a date. High tasks first, then Med, then Low,
+     and inside each tag the order you put them in. On the desktop, drag a
+     task by the ≡ sign at its left, or use the ↑ ↓ at its right. Pressing a
      task and dragging it moves it without opening it; a plain click opens it.
      On the phone, use ↑ ↓ or ⤒ (to the top of its tag). A task moves only
      among the tasks with the same tag; to move it to another group, change
      its tag.
-   - **By date**, tasks with a deadline or a target finish date first, the
-     closest date first, for example "Fri 10/16". The rest follow by tag and
-     your order (on the phone they keep their ↑ ↓ ⤒ buttons there).
+   - **Upcoming**: tasks dated after today, and repeating tasks resting until
+     a later day. This part starts folded.
 
-   Click a task and the same card at the top switches to "Selected task",
-   where you change its name, time (pills), details, dates, folder or repeat
-   setting as you go. "+ New task" switches the card back to adding.
+   In Today and overdue and in Upcoming, tasks follow their dates: the closest
+   date first, a hard deadline before an aim date on the same day, an earlier
+   time first, then High before Med before Low. They have no ↑ ↓; change the
+   date to move them.
+
+   Click a task and its editor unfolds under it, in five short rows: the name
+   and the tag, the minutes, the 📅 Due date and time and the 🎯 Aim date, the
+   folder and the repeat setting, then the details box (two lines to start, it
+   grows as you write) with ↑ ↓, Remove and Fold.
 
 4. Nothing starts by itself. The Start button starts the task you selected in
    the list (or asks which one to start), turns into Pause while it runs, and
@@ -66,7 +73,8 @@ automatic day plan that lays your tasks out against your working hours.
 6. **Done** works whether or not the task was started. It logs the task, moves
    it to the **Completed** card in the panel (with planned and actual
    minutes), and waits for you to start the next one. "Put back in list"
-   undoes a Done and puts the task back at the front. "Clear completed" empties
+   undoes a Done and puts the task back at the front, with its tag, dates and
+   time. "Clear completed" empties
    the card but keeps `log.csv`.
 
    Done on a repeating task (see below) keeps the task in your list; only that
@@ -81,6 +89,7 @@ automatic day plan that lays your tasks out against your working hours.
    | `D` or the check button | Done |
    | `Enter` or the menu button | Open the task panel |
    | `P` or the calendar button | Open or close the Day plan window |
+   | `H` or the pin button | Open or close the Task at hand window |
    | `M` or the minus button | Shrink to a small circle. One click on the circle expands it again (dragging it only moves it) |
    | `Esc` or the close button | Hide the widget. `Ctrl+Alt+F` or the tray icon brings it back |
 
@@ -103,9 +112,8 @@ task follows its tag and your order instead.
   the day plan spreads it over the days before.
 
 The two kinds look different in the list, on the desktop, on the phone and in
-the day plan. A hard deadline shows as "📅 Due Fri 10/16" in red, a target as
-"🎯 Aim Mon 10/19" in the normal colour, and a task with both as
-"📅 Due Fri 10/16, 🎯 aim Wed 10/14".
+the day plan. A hard deadline shows as "📅 Due Fri 10/16", a target as
+"🎯 Aim Mon 10/19", and a task with both as "📅 Due Fri 10/16, 🎯 aim Wed 10/14".
 
 A deadline can also have a time of day, for example 2pm. Type it in the small
 box next to the deadline date (2pm, 2:30pm and 14:00 all work), or leave it
@@ -148,12 +156,33 @@ a folder with the same name. Progress notes written on the phone and on the
 desktop are merged, so none are lost. If the same summary is changed on two
 devices before they sync, the later change wins.
 
+## Task at hand
+
+"Task at hand" is a short list of small, scattered things you are in the
+middle of, jotted down so you remember to check back, for example "Check the
+printer queue" or "Reply to the room booking email". It is not part of the
+task list or the day plan.
+
+- On the desktop, open it with the pin button (📌) in the widget's hover
+  buttons, the `H` key, or "Task at hand..." in the tray menu. While you have
+  notes, the widget shows "📌 2 at hand".
+- On the phone, it is the "At hand" tab.
+
+Type a note and press Enter (or Add); it gets the time you wrote it ("9:05"
+today, the day for older notes). For each note you can tick it off when it is
+done (it goes away), edit it (✎, or double-click it on the desktop), delete it
+(✕), or press "→ Task" to move it into the task list. On the desktop the new
+task goes to the end of No date with the Med tag and opens so you can give it
+a date or tag; on the phone the task editor opens with the note's text, and
+the note goes away when you add the task. Notes are shared between the
+desktop and the phone like the task list.
+
 ## Repeating tasks
 
 A task can repeat: every day, on weekdays, on chosen days of the week, or
 every so many days. A repeating task is one single item in your list, marked
 with a repeat icon, and it only counts as active on the days it is due. On a
-day it is not due, it is greyed out and cannot be started.
+day it is not due, it rests in Upcoming and cannot be started.
 
 Pressing Done on a repeating task logs that day's copy to Completed and the
 task goes back to sleep until its next due day. If you miss a day, it is just
@@ -165,9 +194,10 @@ on its own (on every device). A repeating task never has an "aim to finish by"
 date.
 
 Every repeating task shows the next day it comes up as its due date (today when
-it is due today), in red, then the last day it repeats if it has one, for
-example "📅 Due Wed 10/14 · 🔁 until Fri 10/30 · 5m · Water plants". In the By
-date view it sits among your dated tasks by that next day.
+it is due today), then the last day it repeats if it has one, for example
+"📅 Due Wed 10/14 · 🔁 until Fri 10/30 · 5m · Water plants". It sits among your
+dated tasks by that next day: in Today and overdue when it is due today, in
+Upcoming otherwise.
 
 ## The day plan and the 7 pm job
 

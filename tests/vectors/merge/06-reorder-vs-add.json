@@ -218,7 +218,7 @@
     "geometry": null
   },
   "expected": {
-    "version": 5,
+    "version": 6,
     "plan": {
       "tasks": [
         {
@@ -340,6 +340,7 @@
     },
     "geometry": null,
     "folder_notes": {},
-    "progress": []
+    "progress": [],
+    "at_hand": []
   }
 }

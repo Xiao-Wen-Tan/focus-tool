@@ -62,6 +62,15 @@ def test_sections_vector(case):
     assert [t.id for t in ranked] == case["expected"]["ranked"]
 
 
+@pytest.mark.parametrize("case", _cases("list_sections.json"))
+def test_list_sections_vector(case):
+    tasks = [fc.task_from_dict(t) for t in case["tasks"]]
+    now, undated, upcoming = fc.list_sections(tasks, date.fromisoformat(case["today"]))
+    assert [t.id for t in now] == case["expected"]["now"]
+    assert [t.id for t in undated] == case["expected"]["undated"]
+    assert [t.id for t in upcoming] == case["expected"]["upcoming"]
+
+
 @pytest.mark.parametrize("case", _cases("reorder.json"))
 def test_reorder_vector(case):
     tasks = [fc.task_from_dict(t) for t in case["tasks"]]

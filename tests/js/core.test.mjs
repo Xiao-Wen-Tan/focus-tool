@@ -49,6 +49,15 @@ for (const c of cases("sections.json")) {
   });
 }
 
+for (const c of cases("list_sections.json")) {
+  test(`list_sections: ${c.description}`, () => {
+    const [now, undated, upcoming] = core.listSections(c.tasks, c.today);
+    assert.deepEqual(now.map((t) => t.id), c.expected.now);
+    assert.deepEqual(undated.map((t) => t.id), c.expected.undated);
+    assert.deepEqual(upcoming.map((t) => t.id), c.expected.upcoming);
+  });
+}
+
 for (const c of cases("reorder.json")) {
   test(`reorder: ${c.description}`, () => {
     assert.deepEqual(core.reorderRanked(c.tasks, c.ranked_ids).map((t) => t.id), c.expected);
@@ -113,24 +122,26 @@ test("roundHalfEven matches Python round", () => {
   assert.deepEqual([0.5, 1.5, 2.5, 3.5, 2.4, 2.6].map(core.roundHalfEven), [0, 2, 2, 4, 2, 3]);
 });
 
-test("normalizeDoc refuses version 2 and version 6, fills a v3 doc and gives it the version 4 and 5 fields", () => {
+test("normalizeDoc refuses version 2 and version 7, fills a v3 doc and gives it the version 4 to 6 fields", () => {
   assert.throws(() => core.normalizeDoc({ version: 2 }), core.VersionError);
-  assert.throws(() => core.normalizeDoc({ version: 6 }), core.VersionError);
-  assert.equal(core.normalizeDoc({ version: 4 }).version, 5);
-  assert.equal(core.normalizeDoc({ version: 5 }).version, 5);
+  assert.throws(() => core.normalizeDoc({ version: 7 }), core.VersionError);
+  assert.equal(core.normalizeDoc({ version: 4 }).version, 6);
+  assert.equal(core.normalizeDoc({ version: 5 }).version, 6);
+  assert.equal(core.normalizeDoc({ version: 6 }).version, 6);
   assert.throws(() => core.normalizeDoc({}), core.VersionError);
   assert.throws(() => core.normalizeDoc({ version: null }), /unreadable/);
   const d = core.normalizeDoc({ version: 3, plan: { tasks: [{ id: "a", name: "Alpha", estimate_min: 5 }] }, done: [{ id: "x", name: "Beta", estimate_min: 5, actual_min: 4 }] });
-  assert.equal(d.version, 5);
+  assert.equal(d.version, 6);
   assert.equal(d.plan.tasks[0].deadline_time, null);
   assert.equal(d.plan.tasks[0].priority, "med");
-  assert.deepEqual([d.folder_notes, d.progress], [{}, []]);
+  assert.deepEqual([d.folder_notes, d.progress, d.at_hand], [{}, [], []]);
+  assert.equal(d.done[0].priority, "med");
   assert.equal(d.plan.tasks[0].spent_s, 0);
   assert.equal(d.plan.tasks[0].updated_at, core.EPOCH);
   assert.equal(d.done[0].finished_at, "");
   assert.equal(d.planner.tz, "America/Chicago");
   assert.deepEqual(d.planner.windows.sat, ["10:00-12:30"]);
-  assert.throws(() => core.mergeDocs({ version: 6 }, core.emptyDoc()), core.VersionError);
+  assert.throws(() => core.mergeDocs({ version: 7 }, core.emptyDoc()), core.VersionError);
 });
 
 test("finishTask keeps the task id; a repeat goes through completeRepeat", () => {

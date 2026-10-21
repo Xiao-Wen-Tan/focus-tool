@@ -375,7 +375,7 @@ def test_box_write_merges_a_change_saved_meanwhile(env):
 def test_box_write_never_replaces_a_newer_file_saved_meanwhile(env):
     here = env.computer("a", github=False)
     add(here, "Alpha")
-    text = json.dumps({"version": 6, "plan": {"tasks": []}})
+    text = json.dumps({"version": 7, "plan": {"tasks": []}})
     (env.box / "state.json").write_text(text, encoding="utf-8")
     add(here, "Beta")
     assert (env.box / "state.json").read_text(encoding="utf-8") == text
@@ -404,11 +404,12 @@ def test_repeats_wake_up_after_midnight(env, clock):
     a = env.computer("a", github=False)
     add(a, "Walk", repeat={"kind": "daily"}, last_done="2026-10-12")
     a.panel.show()
-    dim = QColor(a.s["colors"]["text_dim"])
-    assert a.panel.list.item(0).foreground().color() == dim
+    walk = a.plan.tasks[0].id
+    assert a.panel._section_of(walk) == "upcoming"  # resting until tomorrow
     clock.t = datetime(2026, 10, 13, 0, 1)
     a.on_tick()
-    assert a.panel.list.item(0).foreground().color() != dim
+    assert a.panel._section_of(walk) == "now"
+    assert "Walk" in a.panel.list.item(1).text()
     assert a.current_task().name == "Walk"
 
 
@@ -416,6 +417,7 @@ def test_malformed_dates_from_another_device_do_not_crash(env, clock):
     a = env.computer("a", github=False)
     add(a, "Walk", repeat={"kind": "every", "every": 2, "anchor": "someday"})
     add(a, "Alpha", deadline="soon")
+    a.ui["fold_upcoming"] = False
     a.panel.show()
     a.panel.refresh()
     rows = [i for i in range(a.panel.list.count()) if "Alpha" in a.panel.list.item(i).text()]
@@ -517,7 +519,7 @@ def test_disconnect_cancels_queued_and_running_jobs(env):
 
 def test_a_newer_box_file_does_not_block_github_mode(env):
     env.box.mkdir(parents=True)
-    text = json.dumps({"version": 6, "plan": {"tasks": []}})
+    text = json.dumps({"version": 7, "plan": {"tasks": []}})
     (env.box / "state.json").write_text(text, encoding="utf-8")
     a = env.computer("a")
     add(a, "Alpha")
@@ -614,7 +616,7 @@ def test_a_newer_box_file_saved_during_github_mode_is_not_overwritten(env):
     a = env.computer("a")
     add(a, "Alpha")
     a.sync_now()
-    text = json.dumps({"version": 6, "plan": {"tasks": []}})
+    text = json.dumps({"version": 7, "plan": {"tasks": []}})
     (env.box / "state.json").write_text(text, encoding="utf-8")
     add(a, "Beta")
     assert a.sync_now().status == "ok"

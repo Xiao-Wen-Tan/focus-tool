@@ -165,12 +165,12 @@ def test_panel_start_button_starts_the_selected_task_while_another_is_paused(wid
     clock.t = T0 + timedelta(minutes=2)
     widget.toggle_run()  # A paused after 2 minutes
     widget.panel.show()
-    widget.panel.list.setCurrentRow(1)
+    widget.panel.list.setCurrentRow(2)  # row 0 is the "No date" heading
     assert widget.panel.btn_toggle.text() == "▶ Start selected"
     widget.panel.btn_toggle.click()
     assert widget.timer.task == "B" and not widget.timer.paused
-    assert widget.panel.list.item(0).text() == "⏸ 10m · A   (2 min used)"
-    widget.panel.list.setCurrentRow(1)
+    assert widget.panel.list.item(1).text() == "⏸ 10m · A   (2 min used)"
+    widget.panel.list.setCurrentRow(2)
     assert widget.panel.btn_toggle.text() == "⏸ Pause"  # the selected task is the one on the timer
 
 
@@ -183,7 +183,7 @@ def _key(w, key, text):
 
 def test_bottom_row_has_a_day_plan_button_next_to_the_panel_button(widget):
     labels = [b.text() for b in widget.btn_row.findChildren(QPushButton)]
-    assert labels == ["▶", f"+{widget.s['add_minutes_step']}", "✓", "☰", "📅", "–", "✕"]
+    assert labels == ["▶", f"+{widget.s['add_minutes_step']}", "✓", "☰", "📅", "📌", "–", "✕"]
     assert "Day plan" in _button(widget.btn_row, "📅").toolTip()
 
 

@@ -64,9 +64,24 @@ def clock(monkeypatch):
 
 
 def _texts(lst):
-    """Row texts, without the empty row that holds the open task's editor."""
+    """Task row texts, without the section headings and the empty row that holds the open task's editor."""
     import focus_tool as ft
-    return [lst.item(i).text() for i in range(lst.count()) if lst.item(i).data(Qt.UserRole) != ft.EDITOR_ROW]
+    return [lst.item(i).text() for i in range(lst.count()) if ft.TaskList.is_task_data(lst.item(i).data(Qt.UserRole))]
+
+
+def _task_rows(lst) -> list:
+    """List row numbers of the task rows, in order (headings and the editor row left out)."""
+    import focus_tool as ft
+    return [i for i in range(lst.count()) if ft.TaskList.is_task_data(lst.item(i).data(Qt.UserRole))]
+
+
+def _pick(p, n: int):
+    """Open the n-th task shown (0 is the first task row), as a click does."""
+    p.list.setCurrentRow(_task_rows(p.list)[n])
+
+
+def _task_item(p, n: int):
+    return p.list.item(_task_rows(p.list)[n])
 
 
 def _saved(shared: Path) -> dict:
@@ -103,7 +118,7 @@ def test_new_task_goes_to_the_end_with_an_id(make, shared):
     p.add_task()
     assert [t.name for t in w.plan.tasks] == ["Alpha", "Beta"]
     saved = _saved(shared)
-    assert saved["version"] == 5
+    assert saved["version"] == 6
     assert [t["name"] for t in saved["plan"]["tasks"]] == ["Alpha", "Beta"]
     assert saved["plan"]["tasks"][1]["id"] == w.plan.tasks[1].id
     assert saved["plan"]["tasks"][1]["priority"] == "med"
@@ -127,7 +142,7 @@ def test_done_keeps_the_task_id_and_removal_leaves_a_tombstone(make, shared):
     p = _with_tasks(w, a, b)
     w.done(a)
     assert w.completed[-1].id == a.id
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.remove_selected()
     assert b.id in _saved(shared)["deleted"]
 
@@ -150,41 +165,51 @@ def _select(p, name):
     p.list.setCurrentRow(next(i for i in range(p.list.count()) if name in p.list.item(i).text()))
 
 
-def test_sort_by_date_or_in_my_order(make, clock):
+def _headings(lst) -> list:
+    import focus_tool as ft
+    return [lst.item(i).text() for i in range(lst.count())
+            if str(lst.item(i).data(Qt.UserRole)).startswith(ft.SECTION_ROW)]
+
+
+def test_list_has_today_no_date_and_upcoming_parts(make, clock):
     import focus_tool as ft
     w = make()
-    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5))
-    p.sort_combo.setCurrentIndex(p.sort_combo.findText("By date"))
-    p.list.setCurrentRow(1)
+    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5), fc.Task("Gamma", 5, deadline="2026-10-11"),
+                    fc.Task("Trip", 5, target="2026-10-30"))
+    assert _headings(p.list) == ["▾ Today and overdue (1)", "▾ No date (2)", "▸ Upcoming (1)"]  # Upcoming starts folded
+    assert _texts(p.list) == ["📅 Due Sun 10/11 · 5m · Gamma", "10m · Alpha", "5m · Beta"]
+    _pick(p, 2)
     p.ed_deadline.pick(date(2026, 10, 16))
     assert w.plan.tasks[1].deadline == "2026-10-16"
-    assert _texts(p.list) == ["📅 Due Fri 10/16 · 5m · Beta", "──  no date, by tag and your order  ──", "10m · Alpha"]
-    assert p.list.dragDropMode() == ft.QAbstractItemView.NoDragDrop
-    assert p.selected_task().name == "Beta"  # still open after it moved
-    p.sort_combo.setCurrentIndex(p.sort_combo.findText("My order"))
-    assert _texts(p.list) == ["10m · Alpha", "📅 Due Fri 10/16 · 5m · Beta"]
+    assert p.selected_task().name == "Beta"  # still open after it moved, so Upcoming unfolded
+    assert _texts(p.list) == ["📅 Due Sun 10/11 · 5m · Gamma", "10m · Alpha", "📅 Due Fri 10/16 · 5m · Beta",
+                              "🎯 Aim Fri 10/30 · 5m · Trip"]
     assert p.list.dragDropMode() == ft.QAbstractItemView.InternalMove
-    assert w.ui["panel_sort"] == "order"
+    p.fold()
+    p.toggle_section("upcoming")
+    assert _texts(p.list) == ["📅 Due Sun 10/11 · 5m · Gamma", "10m · Alpha"] and w.ui["fold_upcoming"] is True
+    p._item_clicked(next(p.list.item(i) for i in range(p.list.count()) if p.list.item(i).text().startswith("▸")))
+    assert len(_texts(p.list)) == 4  # a click on a heading unfolds it
 
 
-def test_my_order_moves_dated_tasks_too(make, clock):
+def test_only_tasks_with_no_date_move(make, clock):
     w = make()
-    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5, deadline="2026-10-16"))
-    p.sort_combo.setCurrentIndex(0)
-    p.list.setCurrentRow(1)
+    w.ui["fold_upcoming"] = False
+    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5, deadline="2026-10-16"), fc.Task("Gamma", 5))
+    _select(p, "Beta")
+    assert not p.b_up.isEnabled()  # its date sets its place
     p.move_selected(-1)
-    assert [t.name for t in w.plan.tasks] == ["Beta", "Alpha"]
-    p.sort_combo.setCurrentIndex(1)
-    p.list.setCurrentRow(0)
-    assert not p.b_up.isEnabled()  # By date sets the order, so the arrows rest
-    p.move_selected(1)
-    assert [t.name for t in w.plan.tasks] == ["Beta", "Alpha"]
+    assert [t.name for t in w.plan.tasks] == ["Alpha", "Beta", "Gamma"]
+    _select(p, "Gamma")
+    assert p.b_up.isEnabled()
+    p.move_selected(-1)
+    assert [t.name for t in w.plan.tasks] == ["Gamma", "Beta", "Alpha"]  # Beta keeps its slot
 
 
 def test_editor_date_round_trip(make, shared, clock):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.ed_deadline.pick(date(2026, 10, 16))
     p.ed_target.pick(date(2026, 10, 14))
     alpha = next(t for t in w.plan.tasks if t.name == "Alpha")
@@ -193,7 +218,7 @@ def test_editor_date_round_trip(make, shared, clock):
     assert p.selected_task().name == "Beta" and p.ed_deadline.value() is None
     _select(p, "Alpha")
     assert p.ed_deadline.value() == date(2026, 10, 16) and p.ed_target.value() == date(2026, 10, 14)
-    assert p.ed_deadline.text() == "📅 Fri 10/16/2026  ▾"
+    assert p.ed_deadline.text() == "Fri 10/16  ▾"
     saved = next(t for t in _saved(shared)["plan"]["tasks"] if t["name"] == "Alpha")
     assert (saved["deadline"], saved["target"]) == ("2026-10-16", "2026-10-14")
     p.ed_deadline.pick(None)
@@ -203,7 +228,7 @@ def test_editor_date_round_trip(make, shared, clock):
 def test_calendar_opens_on_today_with_today_marked(make, clock):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     assert p.ed_deadline.isEnabled() and p.ed_target.isEnabled()  # one click opens the calendar
     p.ed_deadline.open_calendar()
     from PySide6.QtWidgets import QCalendarWidget
@@ -225,8 +250,9 @@ def test_up_next_puts_dated_tasks_first(make):
 
 def test_repeat_editor_sets_every_n_days_from_today_and_disables_dates(make, clock):
     w = make()
+    w.ui["fold_upcoming"] = False
     p = _with_tasks(w, fc.Task("Walk", 10, deadline="2026-10-20", target="2026-10-18"))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.ed_repeat.setCurrentIndex(p.ed_repeat.findText("Every N days"))
     p.ed_every.setValue(3)
     walk = w.plan.tasks[0]
@@ -265,7 +291,7 @@ def test_editing_keeps_a_repeat_rule_this_app_does_not_know(make, clock):
     w = make()
     rule = {"kind": "monthly", "day": 5}
     p = _with_tasks(w, fc.Task("Walk", 10, repeat=dict(rule)))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.ed_details.setPlainText("Around the lake")
     assert w.plan.tasks[0].details == "Around the lake" and w.plan.tasks[0].repeat == rule
 
@@ -276,9 +302,10 @@ def test_an_asleep_repeat_cannot_start(make, clock):
     p = _with_tasks(w, walk)
     w.start_task(walk)
     assert not w.timer.running
-    p.list.setCurrentRow(0)
+    assert p._section_of(walk.id) == "upcoming"  # it rests until tomorrow
+    p.toggle_section("upcoming")
+    _pick(p, 0)
     assert not p.btn_toggle.isEnabled()
-    assert p.list.item(0).foreground().color() == QColor(w.s["colors"]["text_dim"])
 
 
 # ---------- folders ----------
@@ -295,14 +322,14 @@ def test_folder_filter_shows_subfolders(make):
     p.filter_combo.setCurrentIndex(p.filter_combo.findData("Puzzle"))
     assert _texts(p.list) == ["10m · Alpha", "10m · Beta"]
     p.filter_combo.setCurrentIndex(0)
-    assert p.list.count() == 4
+    assert len(_texts(p.list)) == 4
 
 
 def test_moving_inside_a_filter_keeps_the_hidden_tasks_in_place(make):
     w = make()
     p = _with_tasks(w, *_folder_tasks())
     p.filter_combo.setCurrentIndex(p.filter_combo.findData("Puzzle"))
-    p.list.setCurrentRow(1)
+    _pick(p, 1)
     p.move_selected(-1)
     assert [t.name for t in w.plan.tasks] == ["Beta", "Gamma", "Alpha", "Delta"]
 
@@ -322,7 +349,7 @@ def test_new_folder_from_the_editor(make, monkeypatch):
     import focus_tool as ft
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     monkeypatch.setattr(ft.QInputDialog, "getText", staticmethod(lambda *a, **k: ("Puzzle", True)))
     p.ed_folder.setCurrentIndex(p.ed_folder.findData(ft.NEW_FOLDER))
     assert w.plan.tasks[0].folder == "Puzzle" and "Puzzle" in w.folders
@@ -343,14 +370,14 @@ def test_a_version_2_box_file_is_migrated_and_saved_as_version_3(shared, make):
         "done": []}), encoding="utf-8")
     w = make()
     saved = _saved(shared)
-    assert saved["version"] == 5
+    assert saved["version"] == 6
     assert saved["plan"]["tasks"][0]["id"] == uuid.uuid5(fc.NS, "task:Alpha#0").hex == w.plan.tasks[0].id
     assert saved["order_updated_at"] != fc.EPOCH and saved["timer"]["updated_at"] != fc.EPOCH
 
 
 def test_a_newer_version_file_is_never_overwritten(shared, make):
     shared.mkdir(parents=True)
-    text = json.dumps({"version": 6, "plan": {"tasks": []}})
+    text = json.dumps({"version": 7, "plan": {"tasks": []}})
     (shared / "state.json").write_text(text, encoding="utf-8")
     w = make()
     w.plan.tasks.append(fc.Task("Alpha", 10))
@@ -381,14 +408,16 @@ def test_the_editor_unfolds_under_its_task_and_a_second_click_folds_it(make):
     import focus_tool as ft
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5), fc.Task("Gamma", 5))
-    p.list.setCurrentRow(1)
-    assert p.list.item(2).data(Qt.UserRole) == ft.EDITOR_ROW and p.editor.isVisibleTo(p)
-    assert p.list.itemWidget(p.list.item(2)).isAncestorOf(p.editor)
-    p.list.setCurrentRow(0)  # opening another task moves the editor under it
-    assert p.list.item(1).data(Qt.UserRole) == ft.EDITOR_ROW and p.ed_name.text() == "Alpha"
+    _pick(p, 1)
+    beta = _task_rows(p.list)[1]
+    assert p.list.item(beta + 1).data(Qt.UserRole) == ft.EDITOR_ROW and p.editor.isVisibleTo(p)
+    assert p.list.itemWidget(p.list.item(beta + 1)).isAncestorOf(p.editor)
+    _pick(p, 0)  # opening another task moves the editor under it
+    alpha = _task_rows(p.list)[0]
+    assert p.list.item(alpha + 1).data(Qt.UserRole) == ft.EDITOR_ROW and p.ed_name.text() == "Alpha"
     assert sum(p.list.item(i).data(Qt.UserRole) == ft.EDITOR_ROW for i in range(p.list.count())) == 1
     p._picks_at_press = p._picks  # a click on the open task that did not change the selection
-    p._item_clicked(p.list.item(0))
+    p._item_clicked(p.list.item(alpha))
     assert p.selected_task() is None and not p.editor.isVisibleTo(p)
     assert all(p.list.item(i).data(Qt.UserRole) != ft.EDITOR_ROW for i in range(p.list.count()))
 
@@ -396,7 +425,7 @@ def test_the_editor_unfolds_under_its_task_and_a_second_click_folds_it(make):
 def test_a_sync_while_editing_keeps_the_editor_and_its_text(make):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.ed_details.setPlainText("first step")
     p.refresh()
     assert p.editor.isVisibleTo(p) and p.ed_details.toPlainText() == "first step"
@@ -408,7 +437,7 @@ def test_pick_several_tasks_and_give_them_a_date_and_a_folder(make, clock):
     w.folders = ["Puzzle"]
     walk = fc.Task("Walk", 10, repeat={"kind": "daily"})
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5), walk)
-    rows = [p.list.item(i) for i in range(3)]  # picked one by one, as Ctrl+click does
+    rows = [_task_item(p, i) for i in range(3)]  # picked one by one, as Ctrl+click does
     for item in rows:
         item.setSelected(True)
     assert p.bulk.isVisibleTo(p) and not p.editor.isVisibleTo(p)
@@ -433,7 +462,7 @@ def test_the_wheel_does_not_change_a_box_you_have_not_clicked(make):
     w = make()
     w.folders = ["Puzzle", "Other"]
     p = _with_tasks(w, fc.Task("Alpha", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     before = (p.ed_folder.currentIndex(), p.ed_repeat.currentIndex(), p.filter_combo.currentIndex())
     for box in (p.ed_folder, p.ed_repeat, p.filter_combo):
         ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton,
@@ -482,20 +511,28 @@ def test_no_separate_add_card_or_by_date_card(make):
 def test_list_labels_tell_a_hard_deadline_from_an_aim_date(make, clock):
     import focus_tool as ft
     w = make()
+    w.ui["fold_upcoming"] = False
     p = _with_tasks(w, fc.Task("Grant", 30, deadline="2026-10-16", deadline_time="17:00"),
                     fc.Task("Paper", 20, target="2026-10-19"),
                     fc.Task("Both", 10, deadline="2026-10-16", target="2026-10-14"),
                     fc.Task("Walk", 5, repeat={"kind": "daily"}, deadline="2026-10-30"))
-    rows = {p.list.item(i).text(): p.list.item(i) for i in range(p.list.count())}
+    rows = {_task_item(p, i).text(): _task_item(p, i) for i in range(len(_task_rows(p.list)))}
     assert set(rows) == {"📅 Due Fri 10/16 5:00pm · 30m · Grant", "🎯 Aim Mon 10/19 · 20m · Paper",
                          "📅 Due Fri 10/16, 🎯 aim Wed 10/14 · 10m · Both",
                          "📅 Due Mon 10/12 · 🔁 until Fri 10/30 · 5m · Walk"}
-    red = QColor(ft.DUE_RED)
-    assert rows["📅 Due Fri 10/16 5:00pm · 30m · Grant"].foreground().color() == red
-    assert rows["📅 Due Fri 10/16, 🎯 aim Wed 10/14 · 10m · Both"].foreground().color() == red
-    assert rows["🎯 Aim Mon 10/19 · 20m · Paper"].foreground().color() != red
-    assert rows["📅 Due Mon 10/12 · 🔁 until Fri 10/30 · 5m · Walk"].foreground().color() == red  # due today
     assert "Deadline Fri 10/16 at 5:00pm" in rows["📅 Due Fri 10/16 5:00pm · 30m · Grant"].toolTip()
+
+
+def test_rows_show_the_tag_as_a_dot_and_no_colored_text(make, clock):
+    import focus_tool as ft
+    w = make()
+    p = _with_tasks(w, fc.Task("Grant", 30, deadline="2026-10-12", priority="high"), fc.Task("Read", 20),
+                    fc.Task("Tidy", 5, priority="low"))
+    items = [_task_item(p, i) for i in range(3)]
+    assert [it.data(ft.PRIORITY_ROLE) for it in items] == ["high", "med", "low"]
+    assert [it.text() for it in items] == ["📅 Due Mon 10/12 · 30m · Grant", "20m · Read", "5m · Tidy"]
+    assert all(it.foreground().style() == Qt.NoBrush for it in items)  # the text keeps the normal color
+    assert ft.PRIORITY_DOT["high"] != ft.PRIORITY_DOT["med"] != ft.PRIORITY_DOT["low"]
 
 
 @pytest.mark.parametrize("typed, saved, shown", [("17:00", "17:00", "5:00pm"), ("5pm", "17:00", "5:00pm"),
@@ -517,7 +554,7 @@ def test_parse_time_text_refuses_what_is_not_a_time(typed):
 def test_editor_sets_and_clears_the_deadline_time(make, shared, clock):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     assert not p.ed_deadline_time.isEnabled()  # no deadline yet, so no time
     p.ed_deadline.pick(date(2026, 10, 16))
     assert p.ed_deadline_time.isEnabled()
@@ -537,8 +574,9 @@ def test_editor_sets_and_clears_the_deadline_time(make, shared, clock):
 def test_repeating_task_has_no_deadline_time(make, clock):
     import focus_tool as ft
     w = make()
+    w.ui["fold_upcoming"] = False
     p = _with_tasks(w, fc.Task("Walk", 5, deadline="2026-10-30", deadline_time="08:00"))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     assert p.ed_deadline_time.text() == "8:00am"
     p.ed_repeat.setCurrentIndex(ft.REPEAT_KINDS.index("daily"))
     t = w.plan.tasks[0]
@@ -685,13 +723,14 @@ def _row_point(p, row, part):
 def test_row_arrows_move_without_opening(make):
     from PySide6.QtTest import QTest
     w = make()
-    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5, deadline="2026-10-16"), fc.Task("Gamma", 5))
-    p.sort_combo.setCurrentIndex(0)
+    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5, deadline="2026-10-12"), fc.Task("Gamma", 5))
     assert p.list.reorderable
-    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, 2, "up"))
-    assert [t.name for t in w.plan.tasks] == ["Alpha", "Gamma", "Beta"]
-    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, 0, "down"))
-    assert [t.name for t in w.plan.tasks] == ["Gamma", "Alpha", "Beta"]
+    rows = _task_rows(p.list)  # Beta (due today) first, then Alpha and Gamma in No date
+    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, rows[2], "up"))
+    assert [t.name for t in w.plan.tasks] == ["Gamma", "Beta", "Alpha"]
+    rows = _task_rows(p.list)
+    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, rows[1], "down"))
+    assert [t.name for t in w.plan.tasks] == ["Alpha", "Beta", "Gamma"]
     assert p.selected_ids() == [] and p._editor_item is None  # nothing opened
 
 
@@ -699,21 +738,21 @@ def test_task_opens_on_release_not_on_press(make):
     from PySide6.QtTest import QTest
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5))
-    at = _row_point(p, 1, "text")
+    at = _row_point(p, _task_rows(p.list)[1], "text")
     QTest.mousePress(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, at)
     assert p._editor_item is None  # still folded while the button is down, so a drag can start
     QTest.mouseRelease(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, at)
     assert p.selected_task().name == "Beta" and p._editor_item is not None
 
 
-def test_by_date_has_no_row_arrows(make):
+def test_dated_rows_have_no_row_arrows(make, clock):
     from PySide6.QtTest import QTest
     w = make()
-    p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 5))
-    p.sort_combo.setCurrentIndex(1)
-    assert not p.list.reorderable
-    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, 1, "up"))
+    p = _with_tasks(w, fc.Task("Alpha", 10, deadline="2026-10-12"), fc.Task("Beta", 5, deadline="2026-10-11"))
+    rows = _task_rows(p.list)
+    QTest.mouseClick(p.list.viewport(), Qt.LeftButton, Qt.NoModifier, _row_point(p, rows[1], "up"))
     assert [t.name for t in w.plan.tasks] == ["Alpha", "Beta"]
+    assert p.list.hit(_row_point(p, rows[1], "up")) == (None, None)
 
 
 def test_editing_dates_or_folder_keeps_the_list_where_it_was(make, clock):
@@ -721,8 +760,8 @@ def test_editing_dates_or_folder_keeps_the_list_where_it_was(make, clock):
     p = _with_tasks(w, *[fc.Task(f"Task {i}", 10) for i in range(30)])
     p.resize(560, 600)
     QApplication.processEvents()
-    p.list.setCurrentRow(20)
-    p.list.scrollToItem(p.list.item(20))
+    _pick(p, 20)
+    p.list.scrollToItem(_task_item(p, 20))
     QApplication.processEvents()
     bar = p.list.verticalScrollBar()
     at = bar.value()
@@ -743,7 +782,7 @@ def test_repeat_days_are_pills_that_show_the_choice(make, clock):
     import focus_tool as ft
     w = make()
     p = _with_tasks(w, fc.Task("Walk", 10))
-    p.list.setCurrentRow(0)
+    _pick(p, 0)
     p.ed_repeat.setCurrentIndex(ft.REPEAT_KINDS.index("days"))
     assert p.ed_days[0].isChecked()  # today, Monday, is picked to start with
     wed = p.ed_days[2]
@@ -753,52 +792,50 @@ def test_repeat_days_are_pills_that_show_the_choice(make, clock):
     assert p.ed_days[2].isChecked() and not p.ed_days[1].isChecked()
 
 
-def test_by_date_lists_repeats_by_their_next_day(make, clock):
+def test_repeats_are_listed_by_their_next_day(make, clock):
     w = make()  # today is Mon 10/12
+    w.ui["fold_upcoming"] = False
     p = _with_tasks(w, fc.Task("Grant", 30, deadline="2026-10-14"),
                     fc.Task("Gym", 30, repeat={"kind": "days", "days": ["wed"]}),
                     fc.Task("Walk", 5, repeat={"kind": "daily"}),
                     fc.Task("Read", 20))
-    p.sort_combo.setCurrentIndex(1)
-    assert _texts(p.list) == ["📅 Due Mon 10/12 · 🔁 · 5m · Walk", "📅 Due Wed 10/14 · 30m · Grant",
-                              "📅 Due Wed 10/14 · 🔁 · 30m · Gym", "──  no date, by tag and your order  ──", "20m · Read"]
+    assert _texts(p.list) == ["📅 Due Mon 10/12 · 🔁 · 5m · Walk", "20m · Read", "📅 Due Wed 10/14 · 30m · Grant",
+                              "📅 Due Wed 10/14 · 🔁 · 30m · Gym"]
+    assert _headings(p.list) == ["▾ Today and overdue (1)", "▾ No date (1)", "▾ Upcoming (2)"]
 
 
 # ---------- priority tags and the No folder filter ----------
 
-def test_my_order_groups_high_med_low_and_shows_the_tag(make):
+def test_no_date_groups_high_med_low(make):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10, priority="low"), fc.Task("Beta", 10), fc.Task("Gamma", 10, priority="high"),
                     fc.Task("Delta", 10))
-    p.sort_combo.setCurrentIndex(0)
-    assert _texts(p.list) == ["High · 10m · Gamma", "10m · Beta", "10m · Delta", "Low · 10m · Alpha"]
+    assert _texts(p.list) == ["10m · Gamma", "10m · Beta", "10m · Delta", "10m · Alpha"]
 
 
 def test_editor_priority_buttons_set_the_tag(make, shared):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 10))
-    p.sort_combo.setCurrentIndex(0)
-    p.list.setCurrentRow(1)
+    _pick(p, 1)
     assert p.selected_task().name == "Beta"
-    checked = [b.text() for b in p.ed_priority.buttons() if b.isChecked()]
-    assert checked == ["Med"]
-    high = next(b for b in p.ed_priority.buttons() if b.text() == "High")
+    checked = [b.property("priority") for b in p.ed_priority.buttons() if b.isChecked()]
+    assert checked == ["med"]
+    high = next(b for b in p.ed_priority.buttons() if b.property("priority") == "high")
     high.click()
     assert w.plan.tasks[1].priority == "high"
-    assert _texts(p.list)[0] == "High · 10m · Beta"  # it moved to the top group
+    assert _texts(p.list)[0] == "10m · Beta"  # it moved to the top group
     assert _saved(shared)["plan"]["tasks"][1]["priority"] == "high"
 
 
 def test_row_arrows_move_only_inside_the_tag(make):
     w = make()
     p = _with_tasks(w, fc.Task("Alpha", 10), fc.Task("Beta", 10, priority="high"), fc.Task("Gamma", 10))
-    p.sort_combo.setCurrentIndex(0)
     ids = {t.name: t.id for t in w.plan.tasks}
     p.move_task(ids["Alpha"], -1)  # Alpha is first among the Medium tasks; Beta (High) is above it
     assert [t.name for t in w.plan.tasks] == ["Alpha", "Beta", "Gamma"]
     p.move_task(ids["Gamma"], -1)
     assert [t.name for t in w.plan.tasks] == ["Gamma", "Beta", "Alpha"]
-    assert _texts(p.list) == ["High · 10m · Beta", "10m · Gamma", "10m · Alpha"]
+    assert _texts(p.list) == ["10m · Beta", "10m · Gamma", "10m · Alpha"]
 
 
 def test_no_folder_filter_shows_tasks_without_a_folder(make):
@@ -812,3 +849,74 @@ def test_no_folder_filter_shows_tasks_without_a_folder(make):
     p.ed_add.returnPressed.emit()
     assert w.plan.tasks[-1].folder is None
     assert _texts(p.list) == ["10m · Delta", f"{w.s['default_block_minutes']}m · Omega"]
+
+
+# ---------- Task at hand ----------
+
+def test_task_at_hand_add_edit_check_off_and_sync(make, shared, clock):
+    w = make()
+    _with_tasks(w, fc.Task("Alpha", 10))
+    _key_h = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.NoModifier, "h")
+    w.keyPressEvent(_key_h)
+    win = w.hand_window
+    assert win.isVisible() and win.windowTitle() == "Task at hand"
+    win.ed_new.setText("Check the printer queue")
+    win.ed_new.returnPressed.emit()
+    win.add("Reply to Lee")
+    assert [x["text"] for x in w.at_hand] == ["Check the printer queue", "Reply to Lee"]
+    assert w.at_hand[0]["at"] == "2026-10-12 09:00" and win.ed_new.text() == ""
+    assert len(win.note_rows) == 2
+    saved = _saved(shared)["at_hand"]
+    assert [x["text"] for x in saved] == ["Check the printer queue", "Reply to Lee"]
+    assert all(x["updated_at"] != fc.EPOCH for x in saved)
+    assert any("📌 2 at hand" in text for text, _ in w._info_lines())
+    first = w.at_hand[0]["id"]
+    win.edit(first, "Check printer queue on floor 2")
+    assert _saved(shared)["at_hand"][0]["text"] == "Check printer queue on floor 2"
+    win.check_off(first)
+    assert [x["text"] for x in w.at_hand] == ["Reply to Lee"] and len(win.note_rows) == 1
+    assert first in _saved(shared)["deleted"]  # a tombstone, so the phone drops it too
+    w.keyPressEvent(_key_h)
+    assert not win.isVisible()
+
+
+def test_task_at_hand_note_becomes_a_task(make, shared, clock):
+    w = make()
+    _with_tasks(w, fc.Task("Alpha", 10))
+    w.open_at_hand()
+    w.hand_window.add("Book a room")
+    note = w.at_hand[0]["id"]
+    w.hand_window.to_task(note)
+    assert w.at_hand == [] and [t.name for t in w.plan.tasks] == ["Alpha", "Book a room"]
+    new = w.plan.tasks[-1]
+    assert new.priority == "med" and new.estimate_min == int(w.s["default_block_minutes"])
+    assert w.panel.isVisible() and w.panel.selected_task() is new  # opened, ready for a date or tag
+    saved = _saved(shared)
+    assert note in saved["deleted"] and saved["plan"]["tasks"][-1]["name"] == "Book a room"
+
+
+def test_put_back_keeps_the_tag(make):
+    w = make()
+    p = _with_tasks(w, fc.Task("Alpha", 10, priority="high"))
+    w.done(w.plan.tasks[0])
+    p.refresh()
+    p.done_list.setCurrentRow(0)
+    p.put_back()
+    assert w.plan.tasks[0].priority == "high"
+
+
+def test_compact_editor_has_name_and_tag_on_one_row(make):
+    w = make()
+    p = _with_tasks(w, fc.Task("Alpha", 10))
+    _pick(p, 0)
+    name_row = p.ed_name.parentWidget().layout()
+    buttons = p.ed_priority.buttons()
+    assert all(b.parentWidget() is p.ed_name.parentWidget() for b in buttons)
+    assert abs(buttons[0].mapTo(p, buttons[0].rect().center()).y()
+               - p.ed_name.mapTo(p, p.ed_name.rect().center()).y()) < 12  # same line
+    assert p.ed_details.height() <= 60  # about two lines until there is more text
+    p.ed_details.setPlainText("\n".join(f"line {i}" for i in range(10)))
+    assert p.ed_details.height() > 120
+    p.ed_details.setPlainText("")
+    assert p.ed_details.height() <= 60
+    assert name_row is not None

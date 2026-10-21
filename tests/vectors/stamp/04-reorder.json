@@ -206,7 +206,7 @@
   },
   "now": "2026-10-12T15:00:00.000Z",
   "expected": {
-    "version": 5,
+    "version": 6,
     "plan": {
       "tasks": [
         {
@@ -313,6 +313,7 @@
     },
     "geometry": null,
     "folder_notes": {},
-    "progress": []
+    "progress": [],
+    "at_hand": []
   }
 }

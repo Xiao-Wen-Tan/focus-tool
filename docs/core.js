@@ -5,7 +5,8 @@
 // Dates are plain "YYYY-MM-DD" strings. "Naive" times are local wall-clock times in the
 // planner's time zone written without a zone, like Python's datetime.isoformat().
 
-export const STATE_VERSION = 5; // 4 adds deadline times and folder notes, 5 the priority tag; 3 and 4 still load
+export const STATE_VERSION = 6; // 4 adds deadline times and folder notes, 5 the priority tag, 6 the "Task at hand"
+// notes and the tag on finished tasks; 3 to 5 still load
 export const EPOCH = "1970-01-01T00:00:00.000Z";
 export const NS = "212d6585-c191-5e24-9304-4a619852c6c3"; // same fixed namespace as focus_core.NS
 export const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -27,7 +28,7 @@ const TASK_FIELDS = ["name", "estimate_min", "details", "spent_s", "deadline", "
 const TASK_DEFAULTS = { details: "", spent_s: 0, deadline: null, target: null, folder: null, repeat: null, last_done: null,
   deadline_time: null, priority: "med" };
 const DONE_FIELDS = ["name", "estimate_min", "actual_min", "finished_at", "details", "deadline", "target", "folder",
-  "deadline_time"];
+  "deadline_time", "priority"];
 
 export class VersionError extends Error {
   constructor(version) {
@@ -257,7 +258,7 @@ function fillTask(x) {
 function fillDone(x) {
   const out = { id: x.id || newId() };
   for (const k of DONE_FIELDS) {
-    out[k] = x[k] === undefined ? (k === "details" || k === "finished_at" ? "" : null) : clone(x[k]);
+    out[k] = x[k] === undefined ? (k === "details" || k === "finished_at" ? "" : k === "priority" ? "med" : null) : clone(x[k]);
   }
   out.updated_at = x.updated_at || EPOCH;
   return out;
@@ -277,12 +278,17 @@ function fillProgress(x) {
   return { id: x.id || uuid5Hex(NS, `note:${folder ?? ""}#${at}#${text}`), folder, at, text, updated_at: x.updated_at || EPOCH };
 }
 
-/** An empty version 5 document. */
+function fillAtHand(x) {
+  const at = x.at || "", text = x.text || "";
+  return { id: x.id || uuid5Hex(NS, `hand:${at}#${text}`), at, text, updated_at: x.updated_at || EPOCH };
+}
+
+/** An empty version 6 document. */
 export function emptyDoc() {
   return normalizeDoc({ version: STATE_VERSION });
 }
 
-/** A complete version 5 document with every missing field filled in (a new copy). Versions 3 and 4 also load.
+/** A complete version 6 document with every missing field filled in (a new copy). Versions 3 to 5 also load.
  * Unlike Python's migrate_doc, older versions are refused: the desktop updates them. */
 export function normalizeDoc(d) {
   if (!d || typeof d !== "object") throw new Error("The list file is not a JSON object.");
@@ -291,7 +297,7 @@ export function normalizeDoc(d) {
     throw new Error(`The list file has an unreadable version (${d.version}).`);
   }
   const v = Math.trunc(version);
-  if (v !== STATE_VERSION && v !== 4 && v !== 3) throw new VersionError(v);
+  if (v !== STATE_VERSION && v !== 5 && v !== 4 && v !== 3) throw new VersionError(v);
   const timer = Object.assign(defaultTimer(), clone(d.timer || {}));
   timer.updated_at = timer.updated_at || EPOCH;
   const planner = d.planner ? clone(d.planner) : clone(DEFAULT_PLANNER);
@@ -310,6 +316,7 @@ export function normalizeDoc(d) {
     geometry: d.geometry === undefined ? null : clone(d.geometry),
     folder_notes: fillNotes(d.folder_notes),
     progress: (Array.isArray(d.progress) ? d.progress : []).filter((x) => x && typeof x === "object").map(fillProgress),
+    at_hand: (Array.isArray(d.at_hand) ? d.at_hand : []).filter((x) => x && typeof x === "object").map(fillAtHand),
   };
 }
 
@@ -382,6 +389,8 @@ export function mergeDocs(a0, b0) {
   }
   const progress = [...unionById(a.progress, b.progress).entries()].filter(([i]) => !(i in deleted)).map(([, x]) => x)
     .sort((x, y) => cmpTuple([x.at, x.id], [y.at, y.id]));
+  const atHand = [...unionById(a.at_hand, b.at_hand).entries()].filter(([i]) => !(i in deleted)).map(([, x]) => x)
+    .sort((x, y) => cmpTuple([x.at, x.id], [y.at, y.id]));
   return {
     version: STATE_VERSION,
     plan: { tasks: clone(tasks) },
@@ -396,6 +405,7 @@ export function mergeDocs(a0, b0) {
     geometry: null,
     folder_notes: notes,
     progress: clone(progress),
+    at_hand: clone(atHand),
   };
 }
 
@@ -451,6 +461,13 @@ export function stampChanges(prev, cur0, now) {
   }
   const curNotes = new Set(cur.progress.map((x) => x.id));
   for (const i of prevNotes.keys()) if (!curNotes.has(i)) cur.deleted[i] = now;
+  const prevHand = new Map(p.at_hand.map((x) => [x.id, x]));
+  for (const x of cur.at_hand) {
+    const old = prevHand.get(x.id);
+    if (!old || ["at", "text"].some((k) => x[k] !== old[k])) x.updated_at = now;
+  }
+  const curHand = new Set(cur.at_hand.map((x) => x.id));
+  for (const i of prevHand.keys()) if (!curHand.has(i)) cur.deleted[i] = now;
   const cutoff = isoMinusDays(now, TOMBSTONE_DAYS);
   cur.deleted = Object.fromEntries(Object.entries(cur.deleted).filter(([, v]) => v >= cutoff));
   return cur;
@@ -505,6 +522,31 @@ export function displaySections(tasks, today = null) {
     } else ranked.push(t);
   });
   return [dated.sort((x, y) => cmpTuple(x[0], y[0])).map((x) => x[1]), byPriority(ranked)];
+}
+
+/** [now, undated, upcoming], the three parts of the list on screen. now: tasks dated today or earlier
+ * (overdue first), including repeats that come up today. upcoming: tasks dated after today, including repeats
+ * resting until a later day. Both ordered by date, a deadline before an aim-only task on the same date, deadline
+ * time (no time counts as day end), tag (High, Medium, Low), then list order. undated: every other task, High
+ * then Medium then Low, list order inside each tag. Like list_sections in focus_core.py. */
+export function listSections(tasks, today) {
+  const now = [], upcoming = [], undated = [];
+  tasks.forEach((t, i) => {
+    const due = nextDueDay(t, today);
+    let key;
+    if (due) key = [due, 0, 1440, priorityRank(t), i];
+    else if (isDated(t)) {
+      const first = taskDate(t);
+      const hm = first === t.deadline ? parseHm(t.deadline_time) : null;
+      key = [first, t.deadline ? 0 : 1, hm == null ? 1440 : hm, priorityRank(t), i];
+    } else {
+      undated.push(t);
+      return;
+    }
+    (key[0] <= today ? now : upcoming).push([key, t]);
+  });
+  const order = (xs) => xs.sort((x, y) => cmpTuple(x[0], y[0])).map((x) => x[1]);
+  return [order(now), byPriority(undated), order(upcoming)];
 }
 
 /** The next day a repeating task comes up ("YYYY-MM-DD"): today when it is due today, else its next day.

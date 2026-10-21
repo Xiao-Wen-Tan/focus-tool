@@ -122,8 +122,9 @@ body.sheet-open { overflow: hidden; }
   border: none;
   color: var(--dim);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
+  min-width: 0;
 }
 
 .tab-icon { font-size: 22px; line-height: 1; }
@@ -243,10 +244,15 @@ textarea.input { resize: vertical; min-height: 96px; }
 .row-main:active:not(.static) { background: var(--track); }
 .row-label { overflow-wrap: anywhere; }
 .row-sub { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
-.tag { display: inline-block; min-width: 3.2em; padding: 0 6px; border-radius: 6px; font-size: 12px; font-weight: 650; text-align: center; vertical-align: 2px; color: var(--dim); border: 1px solid var(--dim); }
-.tag-high { color: var(--due); border-color: var(--due); }
-.tag-low { opacity: 0.7; }
-.row.due .row-label { color: var(--due); }
+/* the tag dot at the start of each task row (same colors as the desktop) */
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.dot-high { background: #D1453B; }
+.dot-med { background: #E0A030; }
+.dot-low { background: #A8A8A8; }
+.part > summary { cursor: pointer; list-style: none; }
+.part > summary::before { content: "▸ "; }
+.part[open] > summary::before { content: "▾ "; }
+.part:not([open]) > summary { margin-bottom: 0; }
 .input.time { width: auto; flex: 0 0 auto; }
 .input.time[hidden] { display: none; }
 .notes > summary { cursor: pointer; list-style: none; }
@@ -256,7 +262,6 @@ textarea.input { resize: vertical; min-height: 96px; }
 .notes .field-row { margin-bottom: 8px; }
 .notes-entry { white-space: pre-wrap; }
 .row-tools { display: flex; gap: 4px; flex: none; }
-.row.asleep .row-label { color: var(--dim); }
 .row.on-timer .row-label { font-weight: 650; }
 
 /* ---- the editor sheet */

@@ -339,7 +339,7 @@ def test_migrate_gives_deterministic_ids_and_distinct_ids_for_duplicate_names():
     assert ids[0] == uuid.uuid5(fc.NS, "task:Alpha#0").hex
     assert ids[2] == uuid.uuid5(fc.NS, "task:Alpha#1").hex
     assert d1["done"][0]["id"] == uuid.uuid5(fc.NS, "done:Gamma#2026-10-01 09:00").hex
-    assert d1["version"] == 5 and d1["folders"] == [] and d1["deleted"] == {}
+    assert d1["version"] == 6 and d1["folders"] == [] and d1["deleted"] == {}
     assert d1["planner"] == fc.DEFAULT_PLANNER and d1["planner"] is not fc.DEFAULT_PLANNER
     assert d1["order_updated_at"] == fc.EPOCH and d1["plan"]["tasks"][1]["updated_at"] == fc.EPOCH
     assert d1["plan"]["tasks"][1]["deadline"] is None and d1["plan"]["tasks"][1]["spent_s"] == 30.0
@@ -360,12 +360,12 @@ def test_migrate_v1_without_done_list():
     d["version"] = 1
     del d["done"]
     doc = fc.migrate_doc(d)
-    assert doc["version"] == 5 and doc["done"] == []
+    assert doc["version"] == 6 and doc["done"] == []
 
 
-def test_version_above_5_is_rejected():
+def test_version_above_6_is_rejected():
     d = fc.migrate_doc(_v2_doc())
-    d["version"] = 6
+    d["version"] = 7
     with pytest.raises(ValueError):
         fc.doc_to_state(d)
     with pytest.raises(ValueError):
@@ -380,7 +380,7 @@ def test_v2_file_loads_and_saves_as_v3_round_trip(tmp_path):
     assert st.timer.task_id == st.plan.tasks[2].id
     text = fc.save_state_obj(tmp_path / "out.json", st)
     doc = json.loads(text)
-    assert doc["version"] == 5
+    assert doc["version"] == 6
     assert fc.state_to_doc(fc.doc_to_state(doc)) == doc
 
 
@@ -402,7 +402,7 @@ def test_v3_round_trip_keeps_every_field(tmp_path):
     assert back.timer.task_id == t.id and back.timer.updated_at == "2026-10-12T10:00:01.000Z"
     assert back.done[0].folder == "Puzzle" and back.deleted == {"abc": "2026-10-12T09:00:00.000Z"}
     assert back.planner == fc.DEFAULT_PLANNER
-    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["version"] == 5
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["version"] == 6
 
 
 def test_old_timer_dict_without_new_fields_loads():
@@ -574,7 +574,7 @@ def test_migrate_tool_writes_v3_and_never_overwrites(tmp_path):
 
 def test_load_state_raises_for_a_newer_version_instead_of_returning_an_empty_state(tmp_path):
     d = fc.migrate_doc(_v2_doc())
-    d["version"] = 6
+    d["version"] = 7
     p = tmp_path / "s.json"
     p.write_text(json.dumps(d), encoding="utf-8")
     with pytest.raises(fc.NewerVersionError):
@@ -701,7 +701,7 @@ def test_priority_defaults_to_med_and_round_trips():
     assert t.priority == "med"
     assert fc.task_from_dict(fc.task_to_dict(fc.Task("B", 5, priority="high"))).priority == "high"
     doc = fc.migrate_doc({"version": 4, "plan": {"tasks": [{"id": "a", "name": "A", "estimate_min": 5}]}})
-    assert doc["version"] == 5 and doc["plan"]["tasks"][0]["priority"] == "med"
+    assert doc["version"] == 6 and doc["plan"]["tasks"][0]["priority"] == "med"
 
 
 def test_by_priority_is_high_med_low_and_keeps_list_order_inside_a_tag():
@@ -716,3 +716,59 @@ def test_no_folder_filter():
     a, b = fc.Task("A", 5, folder="Home"), fc.Task("B", 5)
     assert [t.name for t in (a, b) if fc.in_folder(t, fc.NO_FOLDER)] == ["B"]
     assert [t.name for t in (a, b) if fc.in_folder(t, None)] == ["A", "B"]
+
+
+# ---------- the three list sections, Task at hand notes, and the tag on finished tasks ----------
+
+def test_list_sections_splits_today_and_overdue_no_date_and_upcoming():
+    today = date(2026, 10, 21)
+    rent = fc.Task("Pay rent", 5, deadline="2026-10-20")
+    meet = fc.Task("Meeting", 60, deadline="2026-10-21", deadline_time="14:00")
+    aim_low = fc.Task("Aim today low", 5, target="2026-10-21", priority="low")
+    aim_high = fc.Task("Aim today high", 5, target="2026-10-21", priority="high")
+    read = fc.Task("Read", 30, priority="high")
+    mail = fc.Task("Mail", 10)
+    trip = fc.Task("Trip", 5, target="2026-10-30")
+    daily = fc.Task("Stretch", 10, repeat={"kind": "daily"})
+    rested = fc.Task("Rested", 10, repeat={"kind": "daily"}, last_done="2026-10-21")
+    now, undated, upcoming = fc.list_sections([mail, trip, aim_low, rent, read, meet, aim_high, daily, rested], today)
+    assert [t.name for t in now] == ["Pay rent", "Meeting", "Stretch", "Aim today high", "Aim today low"]
+    assert [t.name for t in undated] == ["Read", "Mail"]
+    assert [t.name for t in upcoming] == ["Rested", "Trip"]
+
+
+def test_at_hand_notes_round_trip_merge_and_delete():
+    note = {"id": "n1", "at": "2026-10-21 09:00", "text": "check printer", "updated_at": "2026-10-21T14:00:00.000Z"}
+    st = fc.State(fc.Plan(), 0, fc.TimerState(), at_hand=[dict(note)])
+    doc = fc.state_to_doc(st)
+    assert fc.doc_to_state(doc).at_hand == [note]
+    old = fc.migrate_doc({"version": 5, "plan": {"tasks": []}})
+    assert old["at_hand"] == []
+    # one side edits, the other adds: both kept, newer edit wins
+    a = dict(doc, at_hand=[dict(note, text="check printer queue", updated_at="2026-10-21T15:00:00.000Z")])
+    b = dict(doc, at_hand=[dict(note), {"id": "n2", "at": "2026-10-21 10:00", "text": "reply Lee",
+                                         "updated_at": "2026-10-21T15:30:00.000Z"}])
+    merged = fc.merge_docs(a, b)
+    assert [(x["id"], x["text"]) for x in merged["at_hand"]] == [("n1", "check printer queue"), ("n2", "reply Lee")]
+    # checking a note off leaves a tombstone that wins over the other side's copy
+    cur = fc.stamp_changes(merged, dict(merged, at_hand=[merged["at_hand"][1]]), "2026-10-21T16:00:00.000Z")
+    assert cur["deleted"]["n1"] == "2026-10-21T16:00:00.000Z"
+    assert [x["id"] for x in fc.merge_docs(cur, a)["at_hand"]] == ["n2"]
+
+
+def test_at_hand_edit_is_stamped():
+    prev = fc.state_to_doc(fc.State(fc.Plan(), 0, fc.TimerState(),
+                                    at_hand=[{"id": "n1", "at": "2026-10-21 09:00", "text": "a", "updated_at": fc.EPOCH}]))
+    cur = json.loads(json.dumps(prev))
+    cur["at_hand"][0]["text"] = "b"
+    out = fc.stamp_changes(prev, cur, "2026-10-21T16:00:00.000Z")
+    assert out["at_hand"][0]["updated_at"] == "2026-10-21T16:00:00.000Z"
+
+
+def test_put_back_keeps_the_tag():
+    t = fc.Task("A", 5, priority="high", deadline="2026-10-22", deadline_time="09:30")
+    d = fc.finish_task(t, datetime(2026, 10, 21, 9, 0), 5)
+    back = fc.done_to_task(fc._done_from_dict(fc._done_to_dict(d)))
+    assert back.priority == "high" and back.deadline_time == "09:30"
+    assert fc.migrate_doc({"version": 5, "done": [{"name": "Old", "estimate_min": 5, "actual_min": 5}]}
+                          )["done"][0]["priority"] == "med"

@@ -1,0 +1,142 @@
+{
+  "description": "Task at hand: an edited or new note gets the new stamp, an unchanged one keeps its stamp, and a note checked off or deleted leaves a tombstone.",
+  "prev": {
+    "version": 6,
+    "plan": {
+      "tasks": []
+    },
+    "at_hand": [
+      {
+        "id": "h1",
+        "at": "2026-10-21 09:00",
+        "text": "Check printer",
+        "updated_at": "2026-10-21T14:00:00.000Z"
+      },
+      {
+        "id": "h2",
+        "at": "2026-10-21 09:30",
+        "text": "Reply to Lee",
+        "updated_at": "2026-10-21T14:30:00.000Z"
+      },
+      {
+        "id": "h3",
+        "at": "2026-10-21 08:00",
+        "text": "Water plants",
+        "updated_at": "2026-10-21T13:00:00.000Z"
+      }
+    ]
+  },
+  "cur": {
+    "version": 6,
+    "plan": {
+      "tasks": []
+    },
+    "at_hand": [
+      {
+        "id": "h1",
+        "at": "2026-10-21 09:00",
+        "text": "Check printer queue",
+        "updated_at": "2026-10-21T14:00:00.000Z"
+      },
+      {
+        "id": "h3",
+        "at": "2026-10-21 08:00",
+        "text": "Water plants",
+        "updated_at": "2026-10-21T13:00:00.000Z"
+      },
+      {
+        "id": "h4",
+        "at": "2026-10-21 11:00",
+        "text": "Call the bank",
+        "updated_at": "1970-01-01T00:00:00.000Z"
+      }
+    ]
+  },
+  "now": "2026-10-21T17:00:00.000Z",
+  "expected": {
+    "version": 6,
+    "plan": {
+      "tasks": []
+    },
+    "order_updated_at": "1970-01-01T00:00:00.000Z",
+    "folders": [],
+    "folders_updated_at": "1970-01-01T00:00:00.000Z",
+    "current_index": 0,
+    "timer": {
+      "task": null,
+      "task_id": null,
+      "estimate_min": 0,
+      "running": false,
+      "paused": false,
+      "started_at": null,
+      "banked_s": 0.0,
+      "fired": [],
+      "checkpoints": [
+        0.5,
+        0.9,
+        1.0
+      ],
+      "updated_at": "1970-01-01T00:00:00.000Z"
+    },
+    "done": [],
+    "deleted": {
+      "h2": "2026-10-21T17:00:00.000Z"
+    },
+    "planner": {
+      "tz": "America/Chicago",
+      "buffer_business_days": 2,
+      "windows": {
+        "mon": [
+          "09:00-12:00",
+          "13:30-18:00"
+        ],
+        "tue": [
+          "09:00-12:00",
+          "13:30-18:00"
+        ],
+        "wed": [
+          "09:00-12:00",
+          "13:30-18:00"
+        ],
+        "thu": [
+          "09:00-12:00",
+          "13:30-18:00"
+        ],
+        "fri": [
+          "09:00-12:00",
+          "13:30-18:00"
+        ],
+        "sat": [
+          "10:00-12:30"
+        ],
+        "sun": [
+          "10:00-12:30"
+        ]
+      },
+      "updated_at": "1970-01-01T00:00:00.000Z"
+    },
+    "geometry": null,
+    "folder_notes": {},
+    "progress": [],
+    "at_hand": [
+      {
+        "id": "h1",
+        "at": "2026-10-21 09:00",
+        "text": "Check printer queue",
+        "updated_at": "2026-10-21T17:00:00.000Z"
+      },
+      {
+        "id": "h3",
+        "at": "2026-10-21 08:00",
+        "text": "Water plants",
+        "updated_at": "2026-10-21T13:00:00.000Z"
+      },
+      {
+        "id": "h4",
+        "at": "2026-10-21 11:00",
+        "text": "Call the bank",
+        "updated_at": "2026-10-21T17:00:00.000Z"
+      }
+    ]
+  }
+}

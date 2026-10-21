@@ -65,7 +65,7 @@
     ]
   },
   "expected": {
-    "version": 5,
+    "version": 6,
     "plan": {
       "tasks": []
     },
@@ -152,6 +152,7 @@
         "text": "Letters asked for (edited on desktop)",
         "updated_at": "2026-10-12T10:30:00.000Z"
       }
-    ]
+    ],
+    "at_hand": []
   }
 }

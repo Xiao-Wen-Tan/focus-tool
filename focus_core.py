@@ -3,10 +3,11 @@
 What lives here:
 - parse_plan: turns the pasted list into tasks (name, estimate, details).
 - TimerState: the countdown for the current task (remaining, elapsed, overtime, checkpoints).
-- list_end / save_state / load_state: finish-time projection and JSON persistence (state.json version 5).
+- list_end / save_state / load_state: finish-time projection and JSON persistence (state.json version 6).
 - migrate_doc / merge_docs / stamp_changes: read older files, and combine two copies of the list
   (phone and desktop) so that neither side loses an edit.
-- display_sections / reorder_ranked / finish_by / next_block: the dated and ranked parts of the list.
+- display_sections / list_sections / reorder_ranked / finish_by / next_block: the dated and ranked parts of
+  the list, and its three parts on screen (today and overdue, no date, upcoming).
 - is_active / next_active_day / expired_repeats / complete_repeat: repeating tasks. A repeating task
   may have a deadline, which means it repeats until that day and then leaves the list.
 - in_folder / folder_tree / rename_folder / delete_folder: folders.
@@ -23,9 +24,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional
 
-STATE_VERSION = 5  # 3 adds ids, dates, folders, repeats and change stamps; 4 adds deadline times and folder
-# notes; 5 adds the Low/Med/High priority tag (each a new number, so older apps refuse to write a list they would
-# drop those from). 1 to 4 still load
+STATE_VERSION = 6  # 3 adds ids, dates, folders, repeats and change stamps; 4 adds deadline times and folder
+# notes; 5 adds the Low/Med/High priority tag; 6 adds the "Task at hand" notes and keeps the tag on finished tasks
+# (each a new number, so older apps refuse to write a list they would drop those from). 1 to 5 still load
 EPOCH = "1970-01-01T00:00:00.000Z"
 NS = uuid.UUID("212d6585-c191-5e24-9304-4a619852c6c3")  # fixed namespace for ids made from names (migration)
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -316,12 +317,13 @@ class DoneTask:
     folder: Optional[str] = None
     updated_at: str = EPOCH
     deadline_time: Optional[str] = None
+    priority: str = "med"
 
 
 def done_to_task(d: DoneTask) -> Task:
-    """Put a completed task back on the list (with a new id) with its estimate, details, dates and folder."""
+    """Put a completed task back on the list (with a new id) with its estimate, details, dates, folder and tag."""
     return Task(d.name, d.estimate_min, d.details, deadline=d.deadline, target=d.target, folder=d.folder,
-                deadline_time=d.deadline_time)
+                deadline_time=d.deadline_time, priority=d.priority or "med")
 
 
 @dataclass
@@ -340,12 +342,14 @@ class State:
     folder_notes: dict = field(default_factory=dict)
     # Dated progress notes: [{"id", "folder", "at": "YYYY-MM-DD HH:MM" local, "text", "updated_at"}]
     progress: list = field(default_factory=list)
+    # "Task at hand" notes, small things to check back on: [{"id", "at": "YYYY-MM-DD HH:MM" local, "text", "updated_at"}]
+    at_hand: list = field(default_factory=list)
 
 
 _TASK_FIELDS = ("name", "estimate_min", "details", "spent_s", "deadline", "target", "folder", "repeat", "last_done",
                 "deadline_time", "priority")
 _DONE_FIELDS = ("name", "estimate_min", "actual_min", "finished_at", "details", "deadline", "target", "folder",
-                "deadline_time")
+                "deadline_time", "priority")
 
 
 def task_to_dict(t: Task) -> dict:
@@ -374,11 +378,11 @@ def _done_from_dict(x: dict) -> DoneTask:
     return DoneTask(x["name"], int(x["estimate_min"]), int(x["actual_min"]), x.get("finished_at", ""),
                     x.get("details", ""), id=x.get("id") or new_id(), deadline=x.get("deadline"),
                     target=x.get("target"), folder=x.get("folder"), updated_at=x.get("updated_at") or EPOCH,
-                    deadline_time=x.get("deadline_time"))
+                    deadline_time=x.get("deadline_time"), priority=x.get("priority") or "med")
 
 
 def state_to_doc(st: State) -> dict:
-    """The state.json version 5 document for a State."""
+    """The state.json version 6 document for a State."""
     return {
         "version": STATE_VERSION,
         "plan": {"tasks": [task_to_dict(t) for t in st.plan.tasks]},
@@ -393,6 +397,7 @@ def state_to_doc(st: State) -> dict:
         "geometry": st.geometry,
         "folder_notes": copy.deepcopy(st.folder_notes),
         "progress": copy.deepcopy(st.progress),
+        "at_hand": copy.deepcopy(st.at_hand),
     }
 
 
@@ -412,6 +417,7 @@ def doc_to_state(d: dict) -> State:
         folders_updated_at=d["folders_updated_at"],
         folder_notes=d["folder_notes"],
         progress=d["progress"],
+        at_hand=d["at_hand"],
     )
 
 
@@ -431,7 +437,7 @@ def _fill_task(x: dict, nth: int) -> dict:
 def _fill_done(x: dict) -> dict:
     out = {"id": x.get("id") or _migrated_id("done", f"{x['name']}#{x.get('finished_at', '')}")}
     for k in _DONE_FIELDS:
-        out[k] = x.get(k, "" if k in ("details", "finished_at") else None)
+        out[k] = x.get(k, "" if k in ("details", "finished_at") else "med" if k == "priority" else None)
     out["updated_at"] = x.get("updated_at") or EPOCH
     return out
 
@@ -450,14 +456,20 @@ def _fill_progress(x: dict) -> dict:
             "text": text, "updated_at": x.get("updated_at") or EPOCH}
 
 
+def _fill_at_hand(x: dict) -> dict:
+    at, text = x.get("at") or "", x.get("text") or ""
+    return {"id": x.get("id") or _migrated_id("hand", f"{at}#{text}"), "at": at, "text": text,
+            "updated_at": x.get("updated_at") or EPOCH}
+
+
 def migrate_doc(d: dict) -> dict:
-    """A complete version 5 document from a version 1 to 5 one, with every missing field filled in.
+    """A complete version 6 document from a version 1 to 6 one, with every missing field filled in.
 
     Ids made here depend only on the old content, so two computers that migrate the same file agree:
     task id = uuid5(NS, "task:" + name + "#" + n) where n counts earlier tasks with the same name (0, 1, ...),
     done id = uuid5(NS, "done:" + name + "#" + finished_at). The timer's task_id is the task at the saved
     index if its name matches the timer's task, else the first task with that name. Stamps start at EPOCH.
-    Raises NewerVersionError if the version is newer than 5, ValueError if it is not a number.
+    Raises NewerVersionError if the version is newer than 6, ValueError if it is not a number.
     """
     if not isinstance(d, dict):
         raise ValueError("state document is not an object")
@@ -502,6 +514,7 @@ def migrate_doc(d: dict) -> dict:
         "geometry": d.get("geometry"),
         "folder_notes": _fill_notes(d.get("folder_notes")),
         "progress": [_fill_progress(x) for x in d.get("progress") or [] if isinstance(x, dict)],
+        "at_hand": [_fill_at_hand(x) for x in d.get("at_hand") or [] if isinstance(x, dict)],
     }
 
 
@@ -514,7 +527,7 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def save_state_obj(path: Path, st: State) -> str:
-    """Write the whole State as version 5 in one step (temp file, then rename) and return the text written."""
+    """Write the whole State as version 6 in one step (temp file, then rename) and return the text written."""
     text = json.dumps(state_to_doc(st), indent=2, ensure_ascii=False)
     _write_text(path, text)
     return text
@@ -629,6 +642,8 @@ def merge_docs(a: dict, b: dict) -> dict:
              for p in sorted(set(a["folder_notes"]) | set(b["folder_notes"]))}
     progress = sorted((x for i, x in _union_by_id(a["progress"], b["progress"]).items() if i not in deleted),
                       key=lambda x: (x["at"], x["id"]))
+    at_hand = sorted((x for i, x in _union_by_id(a["at_hand"], b["at_hand"]).items() if i not in deleted),
+                     key=lambda x: (x["at"], x["id"]))
     return {
         "version": STATE_VERSION,
         "plan": {"tasks": copy.deepcopy(tasks)},
@@ -643,6 +658,7 @@ def merge_docs(a: dict, b: dict) -> dict:
         "geometry": None,
         "folder_notes": notes,
         "progress": copy.deepcopy(progress),
+        "at_hand": copy.deepcopy(at_hand),
     }
 
 
@@ -704,6 +720,15 @@ def stamp_changes(prev: Optional[dict], cur: dict, now: str) -> dict:
     for i in prev_notes:
         if i not in cur_notes:
             cur["deleted"][i] = now
+    prev_hand = {x["id"]: x for x in prev["at_hand"]}
+    for x in cur["at_hand"]:
+        old = prev_hand.get(x["id"])
+        if old is None or any(x[k] != old[k] for k in ("at", "text")):
+            x["updated_at"] = now
+    cur_hand = {x["id"] for x in cur["at_hand"]}
+    for i in prev_hand:
+        if i not in cur_hand:
+            cur["deleted"][i] = now
     cutoff = _iso_minus_days(now, TOMBSTONE_DAYS)
     cur["deleted"] = {k: v for k, v in cur["deleted"].items() if v >= cutoff}
     return cur
@@ -745,6 +770,35 @@ def display_sections(tasks: List[Task], today: Optional[date] = None) -> tuple:
         else:
             ranked.append(t)
     return [x[4] for x in sorted(dated, key=lambda x: x[:4])], by_priority(ranked)
+
+
+def list_sections(tasks: List[Task], today: date) -> tuple:
+    """(now, undated, upcoming), the three parts of the list on screen.
+
+    now: tasks dated today or earlier (overdue first), including repeats that come up today. upcoming: tasks
+    dated after today, including repeats resting until a later day. Both are ordered by date, a deadline before
+    an aim-only task on the same date, deadline time (no time counts as day end), then tag (High, Medium, Low),
+    then list order. A task's date is its earlier one of deadline and aim; a repeat's is next_due_day.
+    undated: everything else, High then Medium then Low, list order inside each tag.
+    Example on 2026-10-21: "Pay rent" due 10-20, "Meeting" due 10-21 14:00, "Read" (High, no date),
+    "Trip" aim 10-30 -> now [Pay rent, Meeting], undated [Read], upcoming [Trip].
+    """
+    day = today.isoformat()
+    now, upcoming, undated = [], [], []
+    for i, t in enumerate(tasks):
+        due = next_due_day(t, today)
+        if due is not None:
+            key = (due.isoformat(), False, 1440, priority_rank(t), i)
+        elif _is_dated(t):
+            first = min(x for x in (t.deadline, t.target) if x)
+            hm = parse_hm(t.deadline_time) if first == t.deadline else None
+            key = (first, t.deadline is None, 1440 if hm is None else hm, priority_rank(t), i)
+        else:
+            undated.append(t)
+            continue
+        (now if key[0] <= day else upcoming).append((key, t))
+    return ([t for _, t in sorted(now, key=lambda x: x[0])], by_priority(undated),
+            [t for _, t in sorted(upcoming, key=lambda x: x[0])])
 
 
 def reorder_ranked(tasks: List[Task], ranked_ids: list) -> List[Task]:
@@ -880,7 +934,7 @@ def complete_repeat(task: Task, now: datetime, actual_min: int) -> DoneTask:
     The copy's id is the same on every device for the same task and day."""
     day = now.date().isoformat()
     rec = DoneTask(task.name, task.estimate_min, int(actual_min), f"{now:%Y-%m-%d %H:%M}", task.details,
-                   id=uuid.uuid5(NS, f"rep:{task.id}#{day}").hex, folder=task.folder)
+                   id=uuid.uuid5(NS, f"rep:{task.id}#{day}").hex, folder=task.folder, priority=task.priority)
     task.last_done = day
     task.spent_s = 0.0
     return rec
@@ -893,7 +947,7 @@ def finish_task(task: Task, now: datetime, actual_min: int) -> DoneTask:
         return complete_repeat(task, now, actual_min)
     return DoneTask(task.name, task.estimate_min, int(actual_min), f"{now:%Y-%m-%d %H:%M}", task.details,
                     id=task.id, deadline=task.deadline, target=task.target, folder=task.folder,
-                    deadline_time=task.deadline_time)
+                    deadline_time=task.deadline_time, priority=task.priority)
 
 
 # ---------------------------------------------------------------- folders
@@ -974,7 +1028,7 @@ def merge_states(shared: State, old: State) -> State:
         timer = old.timer
         index = next((i for i, t in enumerate(tasks) if t.name == old.timer.task), 0)
     return State(Plan(tasks), index, timer, None, done, folder_notes=copy.deepcopy(shared.folder_notes),
-                 progress=copy.deepcopy(shared.progress))
+                 progress=copy.deepcopy(shared.progress), at_hand=copy.deepcopy(shared.at_hand))
 
 
 def merge_lines(have: str, extra: str) -> str:

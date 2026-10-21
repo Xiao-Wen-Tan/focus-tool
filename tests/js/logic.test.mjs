@@ -252,7 +252,7 @@ test("?api= accepts only a local test server", () => {
 });
 
 test("a newer list kept on the phone is blocked and backed up, never replaced", () => {
-  const text = JSON.stringify({ version: 6, plan: { tasks: [{ id: "a", name: "Alpha" }] } });
+  const text = JSON.stringify({ version: 7, plan: { tasks: [{ id: "a", name: "Alpha" }] } });
   const r = L.readLocalDoc(text);
   assert.match(r.block, /newer Focus Tool/);
   assert.deepEqual(r.backup, { key: "focus.doc.backup-newer", text });
@@ -402,4 +402,43 @@ test("the No folder filter shows only the tasks without a folder", () => {
   const d = doc([task("a", "A", { folder: "Home" }), task("b", "B")]);
   assert.deepEqual(d.plan.tasks.filter((t) => core.inFolder(t, core.NO_FOLDER)).map((t) => t.name), ["B"]);
   assert.deepEqual(d.plan.tasks.filter((t) => core.inFolder(t, null)).map((t) => t.name), ["A", "B"]);
+});
+
+test("Task at hand: add, edit, tick off with a tombstone, and turn a note into a task", () => {
+  const d = doc([task("a", "Alpha")]);
+  const n1 = L.addAtHand(d, " Check the printer ", at("2026-10-21T09:05:00.000000"));
+  const n2 = L.addAtHand(d, "Reply to Lee", at("2026-10-21T08:00:00.000000"));
+  assert.equal(L.addAtHand(d, "   ", at("2026-10-21T09:05:00.000000")), null);
+  assert.equal(n1.text, "Check the printer");
+  assert.deepEqual(L.atHandNotes(d).map((x) => x.text), ["Reply to Lee", "Check the printer"]); // oldest first
+  const saved = core.stampChanges(doc([task("a", "Alpha")]), d, "2026-10-21T15:00:00.000Z");
+  assert.ok(saved.at_hand.every((x) => x.updated_at === "2026-10-21T15:00:00.000Z"));
+  const next = core.clone(saved);
+  assert.equal(L.editAtHand(next, n1.id, "Check the printer queue"), true);
+  assert.equal(L.editAtHand(next, n1.id, "Check the printer queue"), false);
+  assert.equal(L.removeAtHand(next, n2.id), true);
+  const again = core.stampChanges(saved, next, "2026-10-21T16:00:00.000Z");
+  assert.deepEqual(again.at_hand.map((x) => [x.text, x.updated_at]), [["Check the printer queue", "2026-10-21T16:00:00.000Z"]]);
+  assert.equal(again.deleted[n2.id], "2026-10-21T16:00:00.000Z");
+  const t = L.atHandToTask(again, n1.id, { priority: "high", deadline: "2026-10-22" });
+  assert.equal(t.name, "Check the printer queue");
+  assert.equal(t.priority, "high");
+  assert.deepEqual(names(again), ["Alpha", "Check the printer queue"]);
+  assert.deepEqual(again.at_hand, []);
+  assert.equal(L.atHandToTask(again, n1.id), null);
+});
+
+test("putBack keeps the tag and the deadline time", () => {
+  const d = doc([], { done: [{ id: "x", name: "Grant", estimate_min: 5, actual_min: 5, deadline: "2026-10-22",
+    deadline_time: "09:30", priority: "high" }] });
+  const t = L.putBack(d, "x");
+  assert.equal(t.priority, "high");
+  assert.equal(t.deadline_time, "09:30");
+});
+
+test("listParts splits today and overdue, no date and upcoming", () => {
+  const parts = L.listParts([task("a", "Alpha"), task("b", "Rent", { deadline: "2026-10-20" }),
+    task("c", "Trip", { target: "2026-10-30" }), task("d", "Read", { priority: "high" })].map((t) => core.normalizeDoc({ version: 6, plan: { tasks: [t] } }).plan.tasks[0]), "2026-10-21");
+  assert.deepEqual(parts.map((p) => [p.key, p.tasks.map((t) => t.name)]),
+    [["now", ["Rent"]], ["undated", ["Read", "Alpha"]], ["upcoming", ["Trip"]]]);
 });

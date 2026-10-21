@@ -1,20 +1,21 @@
-// The phone web app: five tabs (Now, List, Done, Plan, Settings) over the same list the desktop uses.
+// The phone web app: six tabs (Now, List, At hand, Done, Plan, Settings) over the same list the desktop uses.
 // Page code only; the rules live in core.js (shared with the desktop) and logic.js (button actions).
 import {
-  canonical, clone, mergeDocs, stampChanges, nowIso, displaySections, nextDueDay, inFolder,
+  canonical, clone, mergeDocs, stampChanges, nowIso, inFolder,
   folderTree, isActive, renameFolder, deleteFolder, addFolder, timerView, WEEKDAY_KEYS, addDays, NO_FOLDER,
 } from "./core.js";
 import { GitHubStore, SyncEngine, fetchDayPlan } from "./store.js";
 import {
   TIME_PRESETS, DEFAULT_MINUTES, ADD_MINUTES_STEP, CELEBRATE_MS, localNow, findTask, timerTask, mmss, mins,
   dateLabel, rowLabel, repeatLabel, sleepText, mascot, upNext, addTask, updateTask, startTask, toggleRun,
-  addMinutes, finishTaskNow, removeTask, removeExpiredRepeats, putBack, clearDone, moveRanked, moveRankedToTop, moveTask, moveTaskToTop, setWindows,
+  addMinutes, finishTaskNow, removeTask, removeExpiredRepeats, putBack, clearDone, moveRanked, moveRankedToTop, setWindows,
   windowsText, timelineSegments, minToHm, stampToLocalHm, parseApiOverride, readLocalDoc, replanBlockMessage,
   syncPauseUntil, changedFields, authPauseAfterSync, authPauseAfterSave, mayAutoSync, blockDateText,
-  folderNotesText, setFolderNotes, progressFor, addProgress, editProgress, deleteProgress, myOrder, priorityLabel,
+  folderNotesText, setFolderNotes, progressFor, addProgress, editProgress, deleteProgress, priorityLabel, listParts,
+  atHandNotes, addAtHand, editAtHand, removeAtHand, atHandToTask,
 } from "./logic.js";
 
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.4.0";
 const KEY_DOC = "focus.doc";
 const KEY_SETTINGS = "focus.settings";
 const KEY_UI = "focus.ui";
@@ -280,6 +281,7 @@ function toast(text) {
 const TABS = [
   ["now", "Now", "⏱"],
   ["list", "List", "☰"],
+  ["hand", "At hand", "📌"],
   ["done", "Done", "✓"],
   ["plan", "Plan", "🗓"],
   ["settings", "Settings", "⚙"],
@@ -331,7 +333,7 @@ function render() {
   renderTabs();
   const main = document.getElementById("main");
   if (!main) return;
-  const views = { now: viewNow, list: viewList, done: viewDone, plan: viewPlan, settings: viewSettings };
+  const views = { now: viewNow, list: viewList, hand: viewAtHand, done: viewDone, plan: viewPlan, settings: viewSettings };
   const view = views[app.ui.tab] || viewNow;
   let content;
   try {
@@ -537,7 +539,7 @@ function folderOptions(selected, { all = true, none = false, extra = [] } = {}) 
   return opts;
 }
 
-function taskRow(t, { ranked, anyOrder = false, visibleIds, today }) {
+function taskRow(t, { ranked, visibleIds, today }) {
   const asleep = Boolean(t.repeat && !isActive(t, today));
   const sub = [];
   if (asleep) sub.push(sleepText(t, today));
@@ -545,60 +547,79 @@ function taskRow(t, { ranked, anyOrder = false, visibleIds, today }) {
   if (t.folder && app.ui.folder == null) sub.push(t.folder);
   if (t.details.trim()) sub.push(t.details.trim().split("\n")[0]);
   const main = h("button", { type: "button", class: "row-main", onclick: () => openEditor(t.id) },
-    h("span", { class: "row-label" }, ...(t.priority === "high" || t.priority === "low" // Medium, the default, has no tag
-      ? [h("span", { class: `tag tag-${t.priority}` }, priorityLabel(t)), " "] : []), rowLabel(app.doc, t, today)),
+    h("span", { class: "row-label" }, h("span", { class: `dot dot-${t.priority || "med"}`, role: "img",
+      "aria-label": `${priorityLabel(t)} tag`, title: priorityLabel(t) }), rowLabel(app.doc, t, today)),
     sub.length ? h("span", { class: "row-sub" }, sub.join("  ·  ")) : null);
-  // My order moves every task; By date moves only the undated ones (the dates order the rest).
-  const move = anyOrder ? moveTask : moveRanked, toTop = anyOrder ? moveTaskToTop : moveRankedToTop;
+  // Only tasks with no date move; the dates order the rest.
   const tools = ranked ? h("div", { class: "row-tools" },
-    btn("↑", () => commit((d) => move(d, t.id, -1, visibleIds)), "icon", { "aria-label": `Move ${t.name} up` }),
-    btn("↓", () => commit((d) => move(d, t.id, 1, visibleIds)), "icon", { "aria-label": `Move ${t.name} down` }),
-    btn("⤒", () => commit((d) => toTop(d, t.id)), "icon", { "aria-label": `Move ${t.name} to the top` }),
+    btn("↑", () => commit((d) => moveRanked(d, t.id, -1, visibleIds)), "icon", { "aria-label": `Move ${t.name} up` }),
+    btn("↓", () => commit((d) => moveRanked(d, t.id, 1, visibleIds)), "icon", { "aria-label": `Move ${t.name} down` }),
+    btn("⤒", () => commit((d) => moveRankedToTop(d, t.id)), "icon", { "aria-label": `Move ${t.name} to the top` }),
   ) : null;
-  const due = (t.deadline && !t.repeat) || (t.repeat && nextDueDay(t, today)) ? " due" : "";
-  return h("li", { class: `row${asleep ? " asleep" : ""}${due}${app.doc.timer.running && app.doc.timer.task_id === t.id ? " on-timer" : ""}` }, main, tools);
+  return h("li", { class: `row${app.doc.timer.running && app.doc.timer.task_id === t.id ? " on-timer" : ""}` }, main, tools);
 }
 
 function viewList() {
   const doc = app.doc;
   const today = now().day;
   const filter = app.ui.folder === NO_FOLDER || (app.ui.folder && folderTree(doc.folders, doc.plan.tasks).some(([p]) => p === app.ui.folder)) ? app.ui.folder : null;
-  const byDate = app.ui.sort === "date";
   const select = h("select", { class: "folder-filter", "aria-label": "Show folder", onchange: (e) => {
     app.ui.folder = e.target.value === NO_FOLDER_VALUE ? NO_FOLDER : e.target.value || null;
     save(KEY_UI, app.ui);
     render();
   } }, ...folderOptions(filter));
   const head = h("div", { class: "list-head" }, select, btn("+ Add", () => openEditor(null), "primary"));
-  const sortTabs = h("div", { class: "pills sort-tabs", role: "group", "aria-label": "Sort" },
-    [["order", "My order"], ["date", "By date"]].map(([value, label]) => {
-      const on = (value === "date") === byDate;
-      return btn(label, () => { app.ui.sort = value; save(KEY_UI, app.ui); render(); }, `pill${on ? " on" : ""}`,
-        { "aria-pressed": on ? "true" : "false" });
-    }));
-  const out = h("div", { class: "list" }, head, sortTabs);
+  const out = h("div", { class: "list" }, head);
   if (filter && filter !== NO_FOLDER) out.append(notesCard(filter));
-  const empty = filter === NO_FOLDER ? "Every task is in a folder." : filter ? "No tasks in this folder." : "No tasks yet. Tap + Add.";
-  const hint = h("p", { class: "hint" }, "Tap a task to edit, start or finish it. Tasks go High, then Med, then Low. New tasks go to the bottom of their tag, and the arrows move a task within its tag.");
-  if (!byDate) {
-    const shown = myOrder(doc.plan.tasks.filter((t) => inFolder(t, filter)));
-    const visibleIds = shown.map((t) => t.id);
-    out.append(card("My order", shown.length
-      ? h("ul", { class: "rows" }, shown.map((t) => taskRow(t, { ranked: true, anyOrder: true, visibleIds, today })))
-      : h("p", { class: "empty" }, empty), hint));
-    return out;
+  const parts = listParts(doc.plan.tasks.filter((t) => inFolder(t, filter)), today).filter((x) => x.tasks.length);
+  if (!parts.length) {
+    const empty = filter === NO_FOLDER ? "Every task is in a folder." : filter ? "No tasks in this folder." : "No tasks yet. Tap + Add.";
+    out.append(card("Tasks", h("p", { class: "empty" }, empty)));
   }
-  const [dated, ranked] = displaySections(doc.plan.tasks, today);
-  const shownDated = dated.filter((t) => inFolder(t, filter));
-  const shownRanked = ranked.filter((t) => inFolder(t, filter));
-  const visibleIds = shownRanked.map((t) => t.id);
-  if (shownDated.length) {
-    out.append(card("📅 By date", h("ul", { class: "rows" }, shownDated.map((t) => taskRow(t, { ranked: false, today })))));
+  const folded = app.ui.folded || { upcoming: true }; // Upcoming starts folded
+  for (const part of parts) {
+    const visibleIds = part.key === "undated" ? part.tasks.map((t) => t.id) : null;
+    const box = h("details", { class: "card part", open: folded[part.key] ? null : true },
+      h("summary", { class: "card-title" }, `${part.heading} (${part.tasks.length})`),
+      h("ul", { class: "rows" }, part.tasks.map((t) => taskRow(t, { ranked: part.key === "undated", visibleIds, today }))));
+    box.addEventListener("toggle", () => {
+      app.ui.folded = { ...(app.ui.folded || { upcoming: true }), [part.key]: !box.open };
+      save(KEY_UI, app.ui);
+    });
+    out.append(box);
   }
-  out.append(card("No date, by tag and your order", shownRanked.length
-    ? h("ul", { class: "rows" }, shownRanked.map((t) => taskRow(t, { ranked: true, visibleIds, today })))
-    : h("p", { class: "empty" }, empty), hint));
+  out.append(h("p", { class: "hint" }, "Tap a task to edit, start or finish it. The dot shows its tag: red High, amber Med, grey Low. In No date, tasks go High, then Med, then Low, and the arrows move a task within its tag."));
   return out;
+}
+
+// ---------------------------------------------------------------- At hand tab
+
+/** Task at hand: small things you are in the middle of, jotted so you remember to check back. */
+function viewAtHand() {
+  const add = h("input", { type: "text", class: "input", placeholder: "Jot it down", enterkeyhint: "done", "aria-label": "New note" });
+  const doAdd = () => {
+    if (!add.value.trim()) return;
+    commit((d) => addAtHand(d, add.value, now()));
+  };
+  add.addEventListener("keydown", (e) => { if (e.key === "Enter") doAdd(); });
+  const today = now().day;
+  const notes = atHandNotes(app.doc);
+  const list = notes.length ? h("ul", { class: "rows" }, notes.map((x) => h("li", { class: "row" },
+    btn("☐", () => commit((d) => removeAtHand(d, x.id)), "icon", { "aria-label": `Done: ${x.text}` }),
+    h("div", { class: "row-main static" },
+      h("span", { class: "row-label" }, x.text),
+      h("span", { class: "row-sub" }, x.at.slice(0, 10) === today ? x.at.slice(11, 16) : dateLabel(x.at.slice(0, 10)))),
+    h("div", { class: "row-tools" },
+      btn("✎", () => {
+        const t = window.prompt("Edit the note:", x.text);
+        if (t != null) commit((d) => editAtHand(d, x.id, t));
+      }, "icon", { "aria-label": `Edit ${x.text}` }),
+      btn("→ Task", () => openEditor(null, { name: x.text, noteId: x.id }), "small quiet"),
+      btn("✕", () => commit((d) => removeAtHand(d, x.id)), "icon", { "aria-label": `Delete ${x.text}` })))))
+    : h("p", { class: "empty" }, "Nothing at hand.");
+  return h("div", { class: "list" }, card("📌 Task at hand",
+    h("p", { class: "hint" }, "Small things you are in the middle of. Tick one when it is done, or turn it into a task."),
+    h("div", { class: "field-row" }, add, btn("Add", doAdd, "small")), list));
 }
 
 /** The shown folder's notes: a summary that saves when you leave the box, and dated progress notes. */
@@ -655,14 +676,16 @@ function closeSheet() {
   document.body.classList.remove("sheet-open");
 }
 
-function openEditor(id) {
+/** The task editor. `id` null adds a task; `from` = {name, noteId} starts it from a Task at hand note, which
+ * goes away when the task is added. */
+function openEditor(id, from = null) {
   const root = document.getElementById("sheet");
   if (!root) return;
   const existing = id ? findTask(app.doc, id) : null;
   if (id && !existing) return;
   const today = now().day;
   const t = existing ? clone(existing) : {
-    name: "", estimate_min: DEFAULT_MINUTES, details: "", deadline: null, target: null,
+    name: from ? from.name : "", estimate_min: DEFAULT_MINUTES, details: "", deadline: null, target: null,
     folder: app.ui.folder && app.ui.folder !== NO_FOLDER ? app.ui.folder : null, repeat: null, deadline_time: null,
     priority: "med",
   };
@@ -842,7 +865,7 @@ function openEditor(id) {
     actions.append(btn("+ Add to list", () => {
       const f = collect();
       if (!f) return;
-      commit((d) => addTask(d, f));
+      commit((d) => (from && from.noteId ? atHandToTask(d, from.noteId, f) || addTask(d, f) : addTask(d, f)));
       closeSheet();
     }, "primary"));
   }

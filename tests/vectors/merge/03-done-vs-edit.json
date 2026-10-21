@@ -205,7 +205,7 @@
     "geometry": null
   },
   "expected": {
-    "version": 5,
+    "version": 6,
     "plan": {
       "tasks": [
         {
@@ -271,8 +271,9 @@
         "deadline": null,
         "target": null,
         "folder": null,
-        "updated_at": "2026-10-12T10:00:00.000Z",
-        "deadline_time": null
+        "deadline_time": null,
+        "priority": "med",
+        "updated_at": "2026-10-12T10:00:00.000Z"
       }
     ],
     "deleted": {},
@@ -311,6 +312,7 @@
     },
     "geometry": null,
     "folder_notes": {},
-    "progress": []
+    "progress": [],
+    "at_hand": []
   }
 }
