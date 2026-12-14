@@ -2,7 +2,7 @@
 // Each action changes the document it is given (the app passes a fresh copy, then stamps and saves it).
 // The rules mirror the desktop panel in focus_tool.py: start, pause, Done, +5, Put back, reorder.
 import {
-  EPOCH, WEEKDAY_KEYS, newId, clone, zonedParts, displaySections, reorderRanked, isActive, isDated,
+  EPOCH, WEEKDAY_KEYS, newId, clone, zonedParts, naiveMs, displaySections, reorderRanked, isActive, isDated,
   nextActiveDay, nextDueDay, expiredRepeats, nextBlock, finishTask, timerElapsedS, timerView, timerTick, timerStart, timerPause,
   timerResume, timerAddMinutes, timerSkip, roundHalfEven, addFolder, weekday, taskDate, deepEqual,
   emptyDoc, normalizeDoc, VersionError, STATE_VERSION, parseHm, PRIORITIES, priorityRank, byPriority, listSections,
@@ -424,6 +424,83 @@ export function setWindows(doc, textByKey) {
     }
   }
   doc.planner.windows = windows;
+}
+
+// ---------------------------------------------------------------- the list's time zone
+
+/** Used when the browser cannot list every time zone (Intl.supportedValuesOf is missing). */
+export const COMMON_ZONES = [
+  "Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago",
+  "America/New_York", "America/Sao_Paulo", "Europe/London", "Europe/Paris", "Europe/Moscow", "Asia/Dubai",
+  "Asia/Kolkata", "Asia/Bangkok", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Singapore", "Asia/Tokyo", "Asia/Seoul",
+  "Australia/Sydney", "Pacific/Auckland", "UTC",
+];
+
+export function isTimeZone(tz) {
+  if (typeof tz !== "string" || !tz.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The time zone this device's own clock is set to, such as "Asia/Shanghai" ("" if the browser hides it). */
+export function deviceZone() {
+  try {
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+/** Names for the time zone picker, always including `current` and the device's own zone. */
+export function zoneChoices(current, device = deviceZone()) {
+  let all = [];
+  try {
+    all = Intl.supportedValuesOf("timeZone");
+  } catch { /* older browser */ }
+  if (!all || !all.length) all = COMMON_ZONES;
+  return [...new Set([...all, current, device].filter(Boolean))].sort();
+}
+
+/** How far `tz` is ahead of UTC at the moment `ms`, in milliseconds (Asia/Shanghai gives 8 hours). */
+export function zoneOffsetMs(tz, ms) {
+  const whole = Math.floor(ms / 1000) * 1000;
+  return naiveMs(zonedParts(new Date(whole), tz).naive) - whole;
+}
+
+/** True when the device's clock and the list's zone show different times right now. */
+export function zoneMismatch(doc, device = deviceZone(), date = new Date()) {
+  const tz = (doc && doc.planner && doc.planner.tz) || "America/Chicago";
+  if (!device || device === tz || !isTimeZone(device)) return false;
+  return zoneOffsetMs(device, date.getTime()) !== zoneOffsetMs(tz, date.getTime());
+}
+
+/** The same moment written as local time in another zone, keeping the fraction of a second as typed.
+ * "2026-12-13T22:40:00.250000" in America/Chicago is "2026-12-14T12:40:00.250000" in Asia/Shanghai. */
+export function shiftNaive(text, oldTz, newTz) {
+  const m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(.*)$/.exec(text || "");
+  if (!m) return text;
+  const wall = naiveMs(m[1]);
+  let instant = wall - zoneOffsetMs(oldTz, wall);
+  instant = wall - zoneOffsetMs(oldTz, instant); // second pass settles the hours next to a clock change
+  const moved = new Date(instant + zoneOffsetMs(newTz, instant)).toISOString().slice(0, 19);
+  return moved + m[2];
+}
+
+/** Change the time zone every device records and shows times in (planner.tz). A running timer keeps its
+ * elapsed time, because its start is rewritten as local time in the new zone. Finish times already saved
+ * carry no zone, so they stay as they are. Throws on an unknown name. */
+export function setTimeZone(doc, tz) {
+  if (!isTimeZone(tz)) throw new Error(`"${tz}" is not a time zone name. Write it like America/Chicago or Asia/Shanghai.`);
+  const name = tz.trim();
+  const old = doc.planner.tz || "America/Chicago";
+  doc.planner.tz = name;
+  if (name !== old && doc.timer && doc.timer.started_at && isTimeZone(old)) {
+    doc.timer.started_at = shiftNaive(doc.timer.started_at, old, name);
+  }
 }
 
 // ---------------------------------------------------------------- the plan timeline

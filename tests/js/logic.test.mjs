@@ -442,3 +442,51 @@ test("listParts splits today and overdue, no date and upcoming", () => {
   assert.deepEqual(parts.map((p) => [p.key, p.tasks.map((t) => t.name)]),
     [["now", ["Rent"]], ["undated", ["Read", "Alpha"]], ["upcoming", ["Trip"]]]);
 });
+
+// ---------------------------------------------------------------- the list's time zone
+
+test("time zone vectors: a running timer's start moves to the new zone", async () => {
+  const { readFileSync } = await import("node:fs");
+  const v = JSON.parse(readFileSync(new URL("../vectors/time_zone.json", import.meta.url), "utf-8"));
+  for (const c of v.cases) {
+    assert.equal(L.shiftNaive(c.started_at, c.from, c.to), c.expected, c.description);
+    const d = doc([task("a", "Alpha")]);
+    d.planner.tz = c.from;
+    d.timer = { ...d.timer, running: true, task_id: "a", started_at: c.started_at };
+    const hours = core.clone(d.planner.windows);
+    L.setTimeZone(d, c.to);
+    assert.equal(d.planner.tz, c.to);
+    assert.deepEqual(d.planner.windows, hours);
+    assert.equal(d.timer.started_at, c.expected, c.description);
+  }
+});
+
+test("setTimeZone refuses an unknown name, stamps the planner, and the elapsed time does not jump", () => {
+  const d = doc([task("a", "Alpha")]);
+  assert.throws(() => L.setTimeZone(d, "Mars/Olympus"), /is not a time zone name/);
+  assert.throws(() => L.setTimeZone(d, ""), /is not a time zone name/);
+  assert.equal(d.planner.tz, "America/Chicago");
+  const moment = new Date("2026-12-14T05:00:00.000Z"); // 23:00 on Dec 13 in Chicago, 13:00 on Dec 14 in Shanghai
+  assert.equal(L.localNow(d, moment).hhmm, "23:00");
+  L.startTask(d, "a", L.localNow(d, new Date(moment.getTime() - 20 * 60000)));
+  const before = core.timerElapsedS(d.timer, L.localNow(d, moment).naive);
+  const prev = core.clone(d);
+  L.setTimeZone(d, "Asia/Shanghai");
+  assert.equal(L.localNow(d, moment).day, "2026-12-14");
+  assert.equal(L.localNow(d, moment).hhmm, "13:00");
+  assert.equal(core.timerElapsedS(d.timer, L.localNow(d, moment).naive), before);
+  assert.equal(before, 1200);
+  const stamped = core.stampChanges(prev, d, "2026-12-14T05:00:01.000Z");
+  assert.equal(stamped.planner.updated_at, "2026-12-14T05:00:01.000Z");
+});
+
+test("zoneMismatch is true only when the device clock and the list's zone show different times", () => {
+  const d = doc([]);
+  const winter = new Date("2026-12-14T05:00:00.000Z");
+  assert.equal(L.zoneMismatch(d, "America/Chicago", winter), false);
+  assert.equal(L.zoneMismatch(d, "Asia/Shanghai", winter), true);
+  assert.equal(L.zoneMismatch(d, "America/Mexico_City", winter), false); // another name, the same clock time
+  assert.equal(L.zoneMismatch(d, "", winter), false);
+  assert.ok(L.zoneChoices("America/Chicago", "Asia/Shanghai").includes("Asia/Shanghai"));
+  assert.equal(L.zoneOffsetMs("Asia/Shanghai", winter.getTime()), 8 * 3600000);
+});

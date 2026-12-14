@@ -13,9 +13,10 @@ import {
   syncPauseUntil, changedFields, authPauseAfterSync, authPauseAfterSave, mayAutoSync, blockDateText,
   folderNotesText, setFolderNotes, progressFor, addProgress, editProgress, deleteProgress, priorityLabel, listParts,
   atHandNotes, addAtHand, editAtHand, removeAtHand, atHandToTask,
+  setTimeZone, deviceZone, zoneChoices, zoneMismatch,
 } from "./logic.js";
 
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.5.0";
 const KEY_DOC = "focus.doc";
 const KEY_SETTINGS = "focus.settings";
 const KEY_UI = "focus.ui";
@@ -329,6 +330,26 @@ function renderStatus() {
   }
 }
 
+/** A one-line notice when this phone's clock is in another time zone than the list (null when they agree,
+ * or when the user chose to keep the list's zone for this pair of zones). */
+function zoneBanner() {
+  const device = deviceZone();
+  const tz = app.doc.planner.tz;
+  if (blockedText() || !zoneMismatch(app.doc, device) || app.ui.zoneKept === `${device}|${tz}`) return null;
+  return h("div", { class: "card zone-banner" },
+    h("p", { class: "hint" }, `Times are shown in ${tz} time. This phone is on ${device} time.`),
+    h("div", { class: "btn-row" },
+      btn(`Switch to ${device}`, () => {
+        commit((d) => setTimeZone(d, device));
+        toast(`Times are now ${device} time on every device.`);
+      }, "primary"),
+      btn(`Keep ${tz}`, () => {
+        app.ui.zoneKept = `${device}|${tz}`;
+        save(KEY_UI, app.ui);
+        render();
+      }, "quiet")));
+}
+
 function render() {
   renderTabs();
   const main = document.getElementById("main");
@@ -344,7 +365,7 @@ function render() {
   }
   const typing = document.activeElement && document.activeElement.classList.contains("notes-text")
     ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  main.replaceChildren(h("div", { class: "status-wrap" }, h("p", { "data-status": "", class: "status" })), content);
+  main.replaceChildren(h("div", { class: "status-wrap" }, h("p", { "data-status": "", class: "status" })), zoneBanner() || "", content);
   if (typing) {
     const box = main.querySelector(".notes-text");
     if (box) {
@@ -1080,6 +1101,28 @@ function viewSettings() {
   out.append(card("Sync status",
     h("p", { "data-status": "", class: "status" }),
     h("div", { class: "btn-row" }, btn("Sync now", () => { app.blocked = null; runSync({ force: true }).then(() => refreshDayPlan()); }, "", { disabled: !connected() || null }))));
+
+  // Time zone
+  const device = deviceZone();
+  const zoneSelect = h("select", { class: "input", "aria-label": "Time zone" },
+    ...zoneChoices(doc.planner.tz, device).map((z) => h("option", { value: z, selected: z === doc.planner.tz || null }, z)));
+  const saveZone = (tz) => {
+    if (tz === app.doc.planner.tz) return;
+    try {
+      setTimeZone(clone(app.doc), tz);
+    } catch (ex) {
+      toast(ex.message);
+      return;
+    }
+    commit((d) => setTimeZone(d, tz));
+    toast(`Times are now ${tz} time on every device.`);
+  };
+  out.append(card("Time zone",
+    h("p", { class: "hint" }, `Every device records and shows task times in this zone. It is ${doc.planner.tz} now, where the time is ${now().hhmm}.${device ? ` This phone is on ${device} time.` : ""} Finish times saved before a change stay as they were.`),
+    zoneSelect,
+    h("div", { class: "btn-row" },
+      btn("Save time zone", () => saveZone(zoneSelect.value), "primary"),
+      device && device !== doc.planner.tz ? btn("Use this phone's zone", () => saveZone(device)) : null)));
 
   // Working hours
   const inputs = {};

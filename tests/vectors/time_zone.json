@@ -1,0 +1,33 @@
+{
+  "description": "shift_naive(started_at, from, to): the same moment written as local time in another time zone. set_time_zone uses it to move a running timer's start, so the elapsed time does not jump.",
+  "cases": [
+    {
+      "description": "Chicago winter to Shanghai is 14 hours ahead",
+      "started_at": "2026-12-13T22:40:00.250000",
+      "from": "America/Chicago",
+      "to": "Asia/Shanghai",
+      "expected": "2026-12-14T12:40:00.250000"
+    },
+    {
+      "description": "Shanghai to Chicago summer is 13 hours back",
+      "started_at": "2026-07-01T08:15:30.500000",
+      "from": "Asia/Shanghai",
+      "to": "America/Chicago",
+      "expected": "2026-06-30T19:15:30.500000"
+    },
+    {
+      "description": "Chicago to Kolkata, a zone on the half hour",
+      "started_at": "2026-12-13T22:40:00.250000",
+      "from": "America/Chicago",
+      "to": "Asia/Kolkata",
+      "expected": "2026-12-14T10:10:00.250000"
+    },
+    {
+      "description": "The same zone changes nothing",
+      "started_at": "2026-12-13T22:40:00.250000",
+      "from": "America/Chicago",
+      "to": "America/Chicago",
+      "expected": "2026-12-13T22:40:00.250000"
+    }
+  ]
+}
